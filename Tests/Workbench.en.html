@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'">
+<title>Lightdive · Local practice</title>
+<style>
+* {box-sizing:border-box}
+body {margin:0;min-height:100vh;background:#f4f4fa;color:#23283d;display:grid;place-items:center;font:16px -apple-system,BlinkMacSystemFont,sans-serif}
+main {background:white;width:min(620px,92vw);padding:36px;border:1px solid #e3e2ed;border-radius:22px;box-shadow:0 8px 35px #4941790d}
+h1 {font-size:26px;margin:12px 0 6px;letter-spacing:-.02em}
+small {font-size:13px;color:#6753ca;letter-spacing:.06em;font-weight:600}
+p {font-size:14px;color:#5b6070;margin:7px 0 26px;line-height:1.6}
+label {font-size:14px;font-weight:600}
+input {font:inherit;display:block;width:100%;padding:12px 14px;border:1px solid #c8c7d8;border-radius:10px;margin:9px 0 20px}
+button {border:0;background:#6051ca;color:white;font:inherit;border-radius:10px;padding:11px 20px;cursor:pointer}
+button:disabled {opacity:.5}
+input:focus,button:focus-visible {outline:3px solid #8877e644;border-color:#7766de}
+.actions {display:flex;justify-content:space-between;align-items:center}
+#choices {display:flex;gap:16px;margin-top:20px}
+#choices button {flex:1;background:#efedff;color:#493bb2}
+#choices button[aria-pressed=true]{background:#293052;color:#fff}
+output {display:block;white-space:pre-wrap;font-size:15px;line-height:1.7;background:#eff9f6;padding:14px 16px;border-radius:10px;margin-top:24px;color:#185848}
+</style>
+<main>
+<small>lightdive / Local practice</small><h1>Quick note</h1>
+<p>Practice here. Refresh the page to clear all entries.</p>
+<label>Note title<input aria-label="Note title" placeholder="Note title" autocomplete="off"></label>
+<div class="actions"><button id="save">Save note</button><small id="count">Saves · 0</small></div>
+<div id="choices"></div><output aria-live="polite">Enter a title to begin</output>
+<div class="actions" style="margin-top:24px"><button id="openSearch">Open search</button><small id="opens">Searches opened · 0</small></div>
+<div id="searchArea"></div>
+<output id="searchResult" aria-live="polite">No searches yet</output>
+</main>
+<script>
+const field=document.querySelector("input"),result=document.querySelector("output")
+const save=document.getElementById("save"),choices=document.getElementById("choices")
+let saves=0,selects=0
+save.onclick=()=>{
+  const text=field.value
+  document.getElementById("count").textContent="Saves · "+(++saves)+""
+  result.textContent="Saved “"+text+"”"
+  choices.replaceChildren()
+  setTimeout(()=>{
+    choices.replaceChildren()
+    for(const side of ["Left","Right"]){
+      const button=document.createElement("button")
+      button.textContent="Select"
+      button.onclick=()=>{
+        for(const item of choices.children)item.setAttribute("aria-pressed",String(item===button))
+        result.textContent="Saved “"+text+"” · "+side+" · Selections · "+(++selects)+""
+      }
+      choices.appendChild(button)
+    }
+  },175)
+}
+const trigger=document.getElementById("openSearch"),area=document.getElementById("searchArea")
+let opens=0,queries=0
+trigger.onclick=()=>{
+  document.getElementById("opens").textContent="Searches opened · "+(++opens)+""
+  trigger.disabled=true
+  setTimeout(()=>{
+    const entry=document.createElement("input")
+    entry.placeholder="Search for a contact or group"
+    entry.autocomplete="off"
+    entry.onkeydown=e=>{
+      if(e.key!=="Enter")return
+      e.preventDefault()
+      document.getElementById("searchResult").textContent="Search for “"+entry.value+"” · Searches · "+(++queries)+""
+    }
+    area.replaceChildren(entry)
+  },360)
+}
+</script>
+</html>

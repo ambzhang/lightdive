@@ -6,6 +6,17 @@ Control your Mac by voice. Lightdive transcribes speech, finds a window and loca
 
 **0.4.0 development build** · macOS 14 or later · Intel x86_64 · Swift / AppKit / SwiftUI
 
+![Lightdive walkthrough showing a spoken command, numbered choices, the click result and the double-Esc shortcut](docs/guide-en.gif)
+
+### Follow the demo
+
+1. [Build and start Lightdive](#build-on-an-intel-mac). From the project directory, run `open Tests/Workbench.en.html` to open the English practice page.
+2. Enter a note title and click **Save note**. Two **Select** buttons will appear.
+3. Say **“Click Select”**. When Lightdive offers two numbered choices, say **“Second”**. The button on the right will darken and the result will show **Right**.
+4. Press **Esc** twice to pause listening. Click the waveform to resume.
+
+The animation shows the actual Lightdive overlay with simulated input. The practice page keeps your entries in the current tab.
+
 ## Try a command
 
 | Task | Example |
@@ -19,7 +30,7 @@ Control your Mac by voice. Lightdive transcribes speech, finds a window and loca
 | Hold and release a key | Hold left arrow for 2 seconds, or say “hold right arrow” and then “release” |
 | Track a shape | Track the red ball for 3 seconds |
 
-Replace example app and button names with ones actually available on your Mac. You can also open the [local practice page](Tests/Workbench.html) and use the labels shown there. Menus, settings and permission descriptions are available in English and Simplified Chinese. Complex messaging commands and some dynamic feedback still use Chinese.
+Replace example app and button names with ones actually available on your Mac. Menus, settings and permission descriptions are available in English and Simplified Chinese. Complex messaging commands and some dynamic feedback still use Chinese.
 
 ## Build on an Intel Mac
 
@@ -42,6 +53,10 @@ open lightdive.app
 
 The build produces an ad hoc signed app for local use. Right-click the waveform to open Settings. Microphone access enables dictation, Accessibility allows interaction with other apps, and Screen Recording lets Lightdive read the target window. macOS may request permissions again after a rebuild.
 
+<p align="center">
+  <img src="docs/settings-en.png" alt="English Lightdive settings showing Microphone, Accessibility and Screen Recording granted" width="484">
+</p>
+
 | Shortcut | Action |
 | --- | --- |
 | Control + Option + Space | Show or hide the overlay |
@@ -55,7 +70,7 @@ An app-specific click can use a window that is already open in the background. A
 
 Lightdive first tries the Accessibility action `AXPress`. For custom controls it can use Vision OCR, plus/minus shape detection or color matching and send mouse events directly to the target process. Feedback distinguishes a button response, a visual change and an unverified event. A changed image alone cannot confirm message delivery.
 
-A two-process test on macOS 14 clicked a specific point in a covered panel without moving the pointer or switching foreground apps. Targeted clicks use Apple's undocumented `CGEventSetWindowLocation` interface. Behavior can vary across OS versions and apps. Background scrolling is experimental. An app may activate itself or ignore an event. Ball tracking and sustained key presses are independent primitives. Autonomous gameplay is still out of scope for this build.
+In three cross-process trials on macOS 14, two clicks reached the covered panel without moving the pointer or switching foreground apps. One click did not arrive. Targeted clicks use Apple's undocumented `CGEventSetWindowLocation` interface. Behavior can vary across OS versions and apps. Background scrolling is experimental. An app may activate itself or ignore an event. Ball tracking and sustained key presses are independent primitives. Autonomous gameplay is still out of scope for this build.
 
 ## Privacy and real actions
 

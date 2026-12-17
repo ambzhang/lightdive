@@ -159,7 +159,7 @@ final class Hotkeys {
     private var handler: EventHandlerRef?
     private var registrations:[EventHotKeyRef] = []
     var onPress: (UInt32)->Void = {_ in}
-    static let options = ["⌃⌥ 空格","⌃⌥ J","⌃⌥ K","⌃⌥ L","⌃⌥ /"]
+    static let options = [NSLocalizedString("⌃⌥ 空格",comment:"Shortcut"),"⌃⌥ J","⌃⌥ K","⌃⌥ L","⌃⌥ /"]
     static var chosen:Int {min(options.count-1,max(0,UserDefaults.standard.integer(forKey:"summon")))}
     static var label:String {options[chosen]}
     @discardableResult func install() -> Bool {

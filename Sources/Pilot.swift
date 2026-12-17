@@ -587,6 +587,10 @@ struct Confirmation {
         }
         let elapsed=millis(start)
         record(Timing(route:"本机",total:elapsed))
+        if result==nil,actions.count==1,let a=actions.first,a.action == .click {
+            let target=(a.text ?? "").trim
+            result=NSLocalizedString("已完成单击",comment:"Click result")+(target.isEmpty ? "":" · "+target)
+        }
         finish(result ?? "已完成"+actions.map{$0.summary}.joined(separator:"、"),"本机 · \(elapsed) ms",save:false)
         return true
     }

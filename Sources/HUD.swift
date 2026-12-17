@@ -168,6 +168,14 @@ struct HUD:View {
         Button("收起"){session.dismiss()}
         Button("退出轻指"){NSApp.terminate(nil)}
     }
+    // Translate our own location hints without changing a control name or
+    // the candidate text used to resolve the next spoken answer.
+    private func displayOption(_ item:String)->String {
+        guard let split=item.range(of:" · ",options:.backwards) else {return item}
+        let hint=String(item[split.upperBound...])
+        let value=NSLocalizedString("position."+hint,value:hint,comment:"Control location")
+        return String(item[..<split.upperBound])+value
+    }
     private var options:some View {
         VStack(alignment:.leading,spacing:6) {
             HStack {
@@ -182,7 +190,7 @@ struct HUD:View {
                             HStack(spacing:9){
                                 Text("\(i+1)").font(.system(size:12,weight:.bold)).foregroundStyle(Palette.mint)
                                     .frame(width:24,height:24).background(Palette.mint.opacity(0.12),in:Circle())
-                                Text(option).lineLimit(1).truncationMode(.middle)
+                                Text(displayOption(option)).lineLimit(1).truncationMode(.middle)
                                 Spacer()
                             }.frame(height:34).contentShape(Rectangle())
                         }.buttonStyle(.plain).hudControl()
