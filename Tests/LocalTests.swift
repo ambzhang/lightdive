@@ -13,6 +13,7 @@ func expect(_ truth:Bool,_ label:String) throws {
         do {
             let args=Array(CommandLine.arguments.dropFirst())
             if args.first=="--background-receiver" {BackgroundPractice.receive()}
+            if args.first=="--vocabulary" {try await vocabularyChecks();print("PASS",checks);return}
             if args.first=="--automation" {try await automationChecks();print("PASS",checks);return}
             if args.first=="--background-practice" {try await BackgroundPractice.run();return}
             if args.first=="--icons" {try await symbolChecks(args.dropFirst().first);return}
@@ -39,6 +40,7 @@ func expect(_ truth:Bool,_ label:String) throws {
             try await intentChecks()
             try await goalChecks()
             try await automationChecks()
+            try await vocabularyChecks()
             try await symbolChecks(nil)
             print("OK  \(checks) offline checks")
         } catch {print("FAIL",error.localizedDescription);exit(1)}

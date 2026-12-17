@@ -8,12 +8,14 @@ struct ApplicationSearch {
         let id:String
     }
     private var hits=[String:[Entry]]()
+    private(set) var names=Set<String>()
     static func key(_ name:String)->String {
         var s=name.trim.folding(options:[.widthInsensitive,.caseInsensitive],locale:Locale(identifier:"en_US_POSIX")).lowercased()
         if s.hasSuffix(".app") {s=String(s.dropLast(4))}
         return s.filter{!$0.isWhitespace}
     }
     mutating func append(_ entry:Entry,names:[String]) {
+        self.names.formUnion(names.filter{!$0.trim.isEmpty})
         for key in Set(names.map(Self.key)) where !key.isEmpty {
             if hits[key]?.contains(where:{$0.url==entry.url}) != true {hits[key,default:[]].append(entry)}
         }

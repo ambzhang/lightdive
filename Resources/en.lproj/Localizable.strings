@@ -81,3 +81,17 @@
 "position.右边" = "Right";
 "⌃⌥ 空格" = "⌃⌥ Space";
 "已完成单击" = "Clicked";
+"离线热词与应用纠错" = "Offline hotwords and app names";
+"自动增强本机应用名。可添加常用人名和术语，词表仅保存在本机。" = "App names are boosted automatically. Add personal names and terms here. Your vocabulary stays on this Mac.";
+"添加一个热词" = "Add a hotword";
+"添加" = "Add";
+"移除" = "Remove";
+"只在打开应用时纠正叫法，保留输入和消息原文。" = "App corrections apply when opening apps. Dictation and messages stay unchanged.";
+"听成的名称" = "Heard as";
+"实际应用名" = "App name";
+"记住" = "Remember";
+"没找到这个应用，请检查名称。" = "App not found. Check the name.";
+"修改" = "Edit";
+"当前语音包无法识别该热词，请换个写法。" = "This speech pack cannot encode that word. Try a different spelling.";
+"停顿多久算说完" = "Pause before acting";
+"%.1f 秒" = "%.1f s";

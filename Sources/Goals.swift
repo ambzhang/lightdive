@@ -133,7 +133,7 @@ enum ScreenGoal {
         if !exact.isEmpty {return exact}
         let terms=[["设置","偏好设置","settings","preferences"],["下载","下载内容","downloads"],
                    ["主页","首页","home"],["下一步","继续","next","continue"],["返回","上一步","back"],
-                   ["收藏","收藏夹","书签","bookmarks"],["历史","历史记录","history"],["个人中心","个人资料","我的","profile"]]
+                   ["收藏","收藏夹","书签","bookmarks"],["历史","历史记录","浏览记录","浏览历史","之前打开过的网页","以前打开过的网页","刚才浏览过的网页","history","browsing history"],["个人中心","个人资料","我的","profile"]]
         let aliases=terms.first{$0.contains(text.lowercased())} ?? []
         let same=labels.filter{aliases.contains($0.label.lowercased())}
         if !same.isEmpty {return same}

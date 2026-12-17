@@ -6,6 +6,7 @@ import AppKit
     func background(_ action:Action,in scene:Scene) async throws ->String
     func key(_ key:KeyStroke,down:Bool,in scene:Scene)throws
     func appNames()->[String]
+    func indexedNames()->[String]
     func openFolder(_ directory:FileManager.SearchPathDirectory)throws
     var copyRevision:Int? {get}
     func fields(_ name:String,in scene:Scene) async ->[LocalOption]
@@ -41,6 +42,7 @@ import AppKit
     func clear()
 }
 extension Device {
+    func indexedNames()->[String] {[]}
     var chatRead:[String:String] {[:]}
     func isLaunched(_ bundle:String)->Bool {false}
 }
@@ -75,6 +77,7 @@ extension Device {
         }
     }
     func appNames()->[String] {Desktop.names()}
+    func indexedNames()->[String] {Array(catalog.names)}
     var copyRevision:Int? {NSPasteboard.general.changeCount}
     func openFolder(_ directory:FileManager.SearchPathDirectory)throws {
         guard let url=FileManager.default.urls(for:directory,in:.userDomainMask).first,

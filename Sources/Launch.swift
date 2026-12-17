@@ -9,6 +9,14 @@ struct LaunchRequest {
     static let chatNames = ["钉钉","微信","飞书","DingTalk","WeChat","信息","Messages","企业微信","Slack","Telegram","WhatsApp","Lark","WeCom","QQ","Teams","Microsoft Teams","Discord","Signal","Messenger","iMessage","Skype","Mattermost","LINE","钉钉专业版"]
     private static let starts = ["请帮我","麻烦帮我","帮我","请","麻烦","先"]
     private static let verbs = ["帮忙打开","打开一下","打开","启动","切换到","切到","点击进入","点一下进入","点进入","点进","进入","运行"]
+    static func simpleName(_ text:String)->String? {
+        let line=Local.phrase(text)
+        guard let verb=verbs.first(where:line.hasPrefix) else {return nil}
+        let name=DirectMessage.unquote(String(line.dropFirst(verb.count)).trimmingCharacters(in:breaks))
+        guard !name.isEmpty,!name.contains(where:{"，,。！？；;\n".contains($0)}),
+              !connectors.contains(where:{ $0.count>1 && name.contains($0) }) else {return nil}
+        return name
+    }
     static func hasLaunchVerb(_ text:String)->Bool {
         var t=text.trim
         if let start=starts.first(where:t.hasPrefix) {t=String(t.dropFirst(start.count)).trim}
@@ -42,7 +50,7 @@ struct LaunchRequest {
             }
         }
         guard let verb=verbs.first(where:{line.hasPrefix($0)}) else {return nil}
-        let rest=String(line.dropFirst(verb.count)).trim
+        let rest=tailText(line.dropFirst(verb.count))
         guard !rest.isEmpty else {return nil}
         var ends:[String.Index]=[]
         for i in rest.indices.dropFirst() {

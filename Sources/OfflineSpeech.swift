@@ -26,16 +26,56 @@ enum SpeechPack {
     }
 }
 
+/// X-ASR reports one endpoint observation per 160 ms acoustic chunk.
+/// Let the decoder keep the same stream across a short hesitation. Timings
+/// depend on audio progression, not CPU speed or UI scheduling.
+struct EndpointPacing {
+    private var frames=0
+    private var lastText=""
+    static let defaultSeconds=1.5
+    static let range=0.6...3.0
+    static func extraFrames(_ text:String,seconds:Double)->Int {
+        if text.isEmpty || SpeechBoundary.isStop(text) {return 0}
+        let duration=range.contains(seconds) ? seconds:defaultSeconds
+        // The first syllable can briefly look final while the next one is
+        // being decoded. At the shortest setting, allow two more chunks.
+        let minimum=SpeechBoundary.key(text).count==1 ? 3:0
+        return max(minimum,Int(((duration-0.4)/0.16).rounded()))
+    }
+    mutating func finish(_ text:String,endpoint:Bool,seconds:Double)->Bool {
+        if !endpoint {frames=0;lastText="";return false}
+        if text != lastText {lastText=text;frames=0}
+        if frames<Self.extraFrames(text,seconds:seconds) {frames+=1;return false}
+        frames=0
+        return true
+    }
+}
+
 // The decoder pool serializes the streaming C API across microphone sessions.
 final class LocalDecoder {
     struct Transcript {let text:String;let final:Bool}
     private let recognizer:OpaquePointer
     private var stream:OpaquePointer
     private var partial=""
-    private var buttonTailFrames=0
-    init(_ folder:URL)throws {
+    private var pacing=EndpointPacing()
+    private let table:HotwordTable?
+    private let beam:Bool
+    private var words:SpeechWords
+    private(set) var enhanced=false
+    private var queued:SpeechWords?
+    private static func makeStream(_ decoder:OpaquePointer,_ graph:String)->(OpaquePointer,Bool)? {
+        if !graph.isEmpty,let stream=graph.withCString({SherpaOnnxCreateOnlineStreamWithHotwords(decoder,$0)}) {
+            return (stream,true)
+        }
+        guard let stream=SherpaOnnxCreateOnlineStream(decoder) else {return nil}
+        return (stream,false)
+    }
+    init(_ folder:URL,words:SpeechWords=SpeechWords(),useBeam:Bool=true)throws {
         guard SpeechPack.complete(folder) else {throw Problem("找不到离线语音包，请检查轻指安装目录。")}
-        let names=SpeechPack.files.map{folder.appendingPathComponent($0).path}+["cpu","greedy_search"]
+        let tokens=try? HotwordTable(folder:folder)
+        self.table=tokens
+        self.words=words
+        let names=SpeechPack.files.map{folder.appendingPathComponent($0).path}+["cpu","modified_beam_search","cjkchar","greedy_search"]
         let strings=names.map{strdup($0)}
         defer {strings.forEach{free($0)}}
         var config=SherpaOnnxOnlineRecognizerConfig()
@@ -47,31 +87,49 @@ final class LocalDecoder {
         config.model_config.tokens=UnsafePointer(strings[3])
         config.model_config.provider=UnsafePointer(strings[4])
         config.model_config.num_threads=2
-        config.decoding_method=UnsafePointer(strings[5])
+        config.decoding_method=UnsafePointer(strings[useBeam ? 5:7])
+        config.model_config.modeling_unit=UnsafePointer(strings[6])
+        config.max_active_paths=5
+        config.hotwords_score=1.5
         config.enable_endpoint=1
         config.rule1_min_trailing_silence=1.5
         config.rule2_min_trailing_silence=0.40
         config.rule3_min_utterance_length=18
-        guard let decoder=SherpaOnnxCreateOnlineRecognizer(&config) else {throw Problem("本地识别引擎初始化失败。")}
-        guard let input=SherpaOnnxCreateOnlineStream(decoder) else {
+        var created=SherpaOnnxCreateOnlineRecognizer(&config)
+        beam=useBeam && created != nil
+        if created==nil && useBeam {
+            config.decoding_method=UnsafePointer(strings[7])
+            created=SherpaOnnxCreateOnlineRecognizer(&config)
+        }
+        guard let decoder=created else {throw Problem("本地识别引擎初始化失败。")}
+        let graph=beam ? tokens?.graph(words) ?? "":""
+        guard let (input,active)=Self.makeStream(decoder,graph) else {
             SherpaOnnxDestroyOnlineRecognizer(decoder)
             throw Problem("无法建立本地语音流。")
         }
-        recognizer=decoder;stream=input
+        recognizer=decoder;stream=input;enhanced=active
     }
     deinit {
         SherpaOnnxDestroyOnlineStream(stream)
         SherpaOnnxDestroyOnlineRecognizer(recognizer)
     }
-    func newSession() throws {
-        guard let fresh=SherpaOnnxCreateOnlineStream(recognizer) else {throw Problem("无法建立本地语音流。")}
+    func newSession(words next:SpeechWords) throws {
+        let graph=beam ? table?.graph(next) ?? "":""
+        guard let (fresh,active)=Self.makeStream(recognizer,graph) else {throw Problem("无法建立本地语音流。")}
         SherpaOnnxDestroyOnlineStream(stream)
-        stream=fresh;partial="";buttonTailFrames=0
+        stream=fresh;partial="";pacing=EndpointPacing();enhanced=active;words=next;queued=nil
     }
-    func push(_ pcm:Data)->[Transcript] {
+    func update(_ next:SpeechWords) {
+        guard next != words else {queued=nil;return}
+        // The stream may contain undecoded speech before the first text appears.
+        // Switch only at an endpoint, including a silent one between commands.
+        queued=next
+    }
+    func push(_ pcm:Data,seconds:Double=EndpointPacing.defaultSeconds)->[Transcript] {
         let samples=pcm.withUnsafeBytes{$0.bindMemory(to:Int16.self).map{Float($0)/32768}}
         SherpaOnnxOnlineStreamAcceptWaveform(stream,16000,samples,Int32(samples.count))
         var updates=[Transcript]()
+        var ended=false
         while SherpaOnnxIsOnlineStreamReady(recognizer,stream) != 0 {
             SherpaOnnxDecodeOnlineStream(recognizer,stream)
             if let result=SherpaOnnxGetOnlineStreamResult(recognizer,stream) {
@@ -83,20 +141,13 @@ final class LocalDecoder {
                     }
                 }
             }
-            if SherpaOnnxOnlineStreamIsEndpoint(recognizer,stream) != 0 {
-                // A brief endpoint can split 按钮 between syllables. Keep decoding only
-                // these incomplete icon commands, without delaying a complete 加号.
-                if buttonTailFrames<4,partial.hasSuffix("号按"),let (_,target)=Local.namedControl(partial),
-                   ControlSymbol(TargetHint(target).label) != nil {
-                    buttonTailFrames+=1
-                    continue
-                }
-                buttonTailFrames=0
+            if pacing.finish(partial,endpoint:SherpaOnnxOnlineStreamIsEndpoint(recognizer,stream) != 0,seconds:seconds) {
                 if !partial.isEmpty {updates.append(Transcript(text:partial,final:true))}
                 SherpaOnnxOnlineStreamReset(recognizer,stream)
-                partial=""
+                partial="";ended=true
             }
         }
+        if ended,let next=queued,partial.isEmpty {try? newSession(words:next)}
         return updates
     }
 }
@@ -106,19 +157,21 @@ actor DecoderPool {
     static let shared=DecoderPool()
     private var decoder:LocalDecoder?
     private var owner:UUID?
-    func begin(_ token:UUID,at path:URL)throws {
+    func begin(_ token:UUID,at path:URL,words:SpeechWords)throws {
         try Task.checkCancellation()
-        if let decoder {try decoder.newSession()} else {decoder=try LocalDecoder(path)}
+        if let decoder {try decoder.newSession(words:words)} else {decoder=try LocalDecoder(path,words:words)}
         try Task.checkCancellation()
         owner=token
     }
-    func push(_ data:Data,token:UUID)->[LocalDecoder.Transcript] {
+    func push(_ data:Data,token:UUID,words:SpeechWords,seconds:Double)->[LocalDecoder.Transcript] {
         guard owner==token,!Task.isCancelled else {return []}
-        return decoder?.push(data) ?? []
+        decoder?.update(words)
+        return decoder?.push(data,seconds:seconds) ?? []
     }
 }
 
 @MainActor final class OfflineSpeech:SpeechInput {
+    let vocabulary=SpeechWordSource()
     private let speaker=Voice()
     private var engine:AVAudioEngine?
     private var worker:Task<Void,Never>?
@@ -161,12 +214,13 @@ actor DecoderPool {
         }
         engine=audio
         audio.prepare();try audio.start()
+        let source=vocabulary
         worker=Task.detached(priority:.userInitiated){[weak self] in
             do {
-                try await DecoderPool.shared.begin(token,at:folder)
+                try await DecoderPool.shared.begin(token,at:folder,words:source.get())
                 for await data in chunks {
                     if Task.isCancelled {return}
-                    let updates=await DecoderPool.shared.push(data,token:token)
+                    let updates=await DecoderPool.shared.push(data,token:token,words:source.get(),seconds:source.pause)
                     if !updates.isEmpty {await self?.receive(updates,token:token)}
                 }
             } catch {await self?.fail(error.localizedDescription,token:token)}

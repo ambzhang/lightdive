@@ -21,6 +21,12 @@ struct SettingsPane:View {
     @State private var voice=Voice.mic
     @State private var shortcuts=false
     @State private var history=false
+    @State private var vocabulary=false
+    @State private var term=""
+    @State private var heard=""
+    @State private var target=""
+    @State private var issue=""
+    @State private var saving=false
     private var ready:Bool {screen && ax && voice}
     private func refresh(){
         screen=Access.screen;ax=Access.control;voice=Voice.mic
@@ -69,6 +75,14 @@ struct SettingsPane:View {
                     if SpeechPack.location==nil {Label("离线语音包缺失",systemImage:"waveform").foregroundStyle(Palette.stop)}
                     Toggle("朗读操作结果",isOn:$read).toggleStyle(.switch).controlSize(.small).tint(Palette.mint)
                     Divider()
+                    HStack(spacing:10) {
+                        Text("停顿多久算说完").fixedSize()
+                        Slider(value:$session.pauseSeconds,in:EndpointPacing.range,step:0.1)
+                            .tint(Palette.mint).accessibilityLabel("停顿多久算说完")
+                        Text(verbatim:String(format:NSLocalizedString("%.1f 秒",comment:""),session.pauseSeconds))
+                            .monospacedDigit().frame(minWidth:48,alignment:.trailing)
+                    }
+                    DisclosureGroup("离线热词与应用纠错",isExpanded:$vocabulary) {wordEditor}
                     DisclosureGroup("快捷键",isExpanded:$shortcuts) {
                         VStack(alignment:.leading,spacing:12){
                             Picker("唤起或收起",selection:Binding(get:{session.summon},set:{n in
@@ -103,6 +117,53 @@ struct SettingsPane:View {
                 try? await Task.sleep(for:.milliseconds(900))
             }
         }
+    }
+    private var wordEditor:some View {
+        VStack(alignment:.leading,spacing:10) {
+            Text("自动增强本机应用名。可添加常用人名和术语，词表仅保存在本机。")
+                .font(.caption).foregroundStyle(Palette.low)
+            HStack {
+                TextField("添加一个热词",text:$term).onSubmit(addTerm)
+                Button("添加",action:addTerm).disabled(term.trim.isEmpty)
+            }
+            ForEach(session.personalWords,id:\.self) { word in
+                HStack {
+                    Text(verbatim:word);Spacer()
+                    Button("移除"){session.removeHotword(word)}.foregroundStyle(Palette.low)
+                }
+            }
+            Divider()
+            Text("只在打开应用时纠正叫法，保留输入和消息原文。")
+                .font(.caption).foregroundStyle(Palette.low)
+            HStack {
+                TextField("听成的名称",text:$heard)
+                Image(systemName:"arrow.right").foregroundStyle(Palette.low)
+                TextField("实际应用名",text:$target)
+                Button("记住") {
+                    let from=heard,to=target
+                    saving=true
+                    Task { @MainActor in
+                        let ok=await session.setAlias(from,to:to)
+                        saving=false
+                        issue=ok ? "":"没找到这个应用，请检查名称。"
+                        if ok && heard==from && target==to {heard="";target=""}
+                    }
+                }.disabled(heard.trim.isEmpty || target.trim.isEmpty || saving)
+            }
+            ForEach(session.appAliases) { row in
+                HStack {
+                    Text(verbatim:row.heard+" → "+row.name).lineLimit(2)
+                    Spacer()
+                    Button("修改"){heard=row.heard;target=row.name;issue=""}
+                    Button("移除"){session.removeAlias(row)}.foregroundStyle(Palette.low)
+                }
+            }
+            if !issue.isEmpty {Text(NSLocalizedString(issue,comment:"")).foregroundStyle(Palette.stop).font(.caption)}
+        }.buttonStyle(.borderless).textFieldStyle(.roundedBorder).padding(.top,10)
+    }
+    private func addTerm() {
+        if session.addHotword(term) {term="";issue=""}
+        else {issue="当前语音包无法识别该热词，请换个写法。"}
     }
     private var recent:some View {
         VStack(alignment:.leading,spacing:10) {

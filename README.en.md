@@ -4,7 +4,7 @@
 
 Control your Mac by voice. Lightdive transcribes speech, finds a window and locates controls on your device. When several buttons match, say “second” or click a numbered option. Say “stop” to interrupt a running task.
 
-**0.4.1 development build** · macOS 14 or later · Intel x86_64 · Swift / AppKit / SwiftUI
+**0.4.2 development build** · macOS 14 or later · Intel x86_64 · Swift / AppKit / SwiftUI
 
 ![Lightdive walkthrough showing a spoken command, numbered choices, the click result and the double-Esc shortcut](docs/guide-en.gif)
 
@@ -31,6 +31,14 @@ The animation shows the actual Lightdive overlay with simulated input. The pract
 | Track a shape | Track the red ball for 3 seconds |
 
 Replace example app and button names with ones actually available on your Mac. Menus, settings and permission descriptions are available in English and Simplified Chinese. Complex messaging commands and some dynamic feedback still use Chinese.
+
+## Pauses and hotwords
+
+Lightdive waits for about **1.5 seconds** of silence before acting. Pause briefly between “Open” and “TextEdit” and the timer starts over when you resume. Wait until the command is submitted before giving a separate instruction. Adjust **Pause before acting** in Settings from 0.6 to 3 seconds. Timing depends on detected silence. At the fastest setting, a single character gets about 0.3 seconds of extra time to avoid splitting a word. A standalone “stop” skips the extra wait.
+
+In **Settings → Offline hotwords and app names**, add names and terms you use often. Lightdive also boosts common app names. Boosting makes a word more likely and can still produce recognition errors.
+
+For Chinese app commands, correct a misheard name on the next turn with “我说的是 Edge 浏览器” (“I meant the Edge browser”). Lightdive remembers the correction after it opens the app. It can also look up apps in Spotlight and remember your numbered choice among similar matches. Edit or remove mappings in Settings. Hotwords and corrections stay on this Mac. App name corrections leave dictated messages unchanged.
 
 ## Build on an Intel Mac
 
@@ -87,6 +95,7 @@ bash check-local.sh
 .build/local-tests --automation
 .build/local-tests --background-practice
 bash Tests/voice-replay.sh
+python3 Tests/PauseReplay.py
 bash test.sh
 ```
 

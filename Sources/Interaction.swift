@@ -13,7 +13,7 @@ enum Local {
     static func namedControl(_ input:String) -> (Kind,String)? {
         let t=phrase(input)
         guard let verb=["帮我点击","轻点一下","轻点","选择一下","选择","选中","按一下","右键点击","右击","圈出","标注","双击","点击一下","点击","单击","点一下","点开","指出","指向","点"].first(where:t.hasPrefix) else {return nil}
-        var name=String(t.dropFirst(verb.count)).trim
+        var name=String(t.dropFirst(verb.count).drop(while:{"，,。 ".contains($0)})).trim
         if name.hasSuffix("按钮") && name.count>2 {name=String(name.dropLast(2)).trim}
         name=name.trimmingCharacters(in:CharacterSet(charactersIn:"「」“”\""))
         guard !name.isEmpty else {return nil}

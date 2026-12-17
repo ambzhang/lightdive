@@ -34,6 +34,17 @@ struct Confirmation {
     private var endTask:Task<Void,Never>?
     private var voiceIssue:String?
     @Published private(set) var waiting=[String]()
+    @Published private(set) var appAliases=[AppAlias]()
+    @Published private(set) var personalWords=[String]()
+    @Published var pauseSeconds=EndpointPacing.defaultSeconds {
+        didSet {
+            prefs.set(pauseSeconds,forKey:"speech.pauseSeconds")
+            (voice as? OfflineSpeech)?.vocabulary.pause=pauseSeconds
+        }
+    }
+    private var lastAppTerm:String?
+    private var selectedAlias:AppAlias?
+    private lazy var wordTable=SpeechPack.location.flatMap{try? HotwordTable(folder:$0)}
     var focusKeyboard:()->Void={}
     var releaseKeyboard:()->Void={}
     @Published var draft = ""
@@ -130,6 +141,12 @@ struct Confirmation {
         self.device=device ?? MacDevice()
         self.prefs=prefs
         self.journal=journal
+        appAliases=AppAlias.read(prefs)
+        personalWords=prefs.stringArray(forKey:SpeechWords.storage) ?? []
+        let savedPause=prefs.double(forKey:"speech.pauseSeconds")
+        if EndpointPacing.range.contains(savedPause) {pauseSeconds=savedPause}
+        (self.voice as? OfflineSpeech)?.vocabulary.pause=pauseSeconds
+        refreshVocabulary()
         if let journal {
             history=journal.recent()
             journal.write(launchID,.launch)
@@ -156,7 +173,7 @@ struct Confirmation {
     #endif
     func reset() {
         stop(silent:true)
-        dialogue=Dialogue();scroll=nil
+        dialogue=Dialogue();scroll=nil;lastAppTerm=nil;selectedAlias=nil
         memory.removeAll();reply = "";draft = "";prompt = "";error = false;status = ""
         focus += 1
     }
@@ -164,7 +181,7 @@ struct Confirmation {
         releaseKeys()
         previewJob?.cancel();lastVision=nil
         if busy {trace(.cancelled,["dispatched":String(dispatched)])}
-        current=UUID();followUp=nil;moreSteps=false
+        current=UUID();followUp=nil;moreSteps=false;lastAppTerm=nil;selectedAlias=nil
         work?.cancel();work=nil
         clearTask?.cancel();waiting.removeAll();decide(false);chooseNumber(nil)
         device.clear()
@@ -317,6 +334,7 @@ struct Confirmation {
         }
         if busy {
             waiting.append(command)
+            trace(.step,["queueDepth":String(waiting.count)])
         } else {execute(command,source:"voice")}
     }
 
@@ -349,6 +367,7 @@ struct Confirmation {
         clearTask?.cancel()
         let parent=(dialogue.awaitingBody || followUp != nil) ? current.uuidString:""
         current=token
+        selectedAlias=nil
         began=tick()
         historyAtStart=history.first?.id
         trace(.start,["source":source,"parent":parent,"session":launchID.uuidString])
@@ -446,11 +465,11 @@ struct Confirmation {
     }
     private func resolve(_ command:String) async throws -> Route? {
         if LaunchRequest.hasLaunchVerb(command) {
-            if let exact=LaunchRequest.parse(command,lookup:device.bundleID(for:)) {return .application(exact)}
+            if let exact=spokenApplication(command) {return .application(exact)}
             status="聚焦搜索应用"
             await device.refreshApplications()
             try Task.checkCancellation()
-            if let indexed=LaunchRequest.parse(command,lookup:device.bundleID(for:)) {return .application(indexed)}
+            if let indexed=spokenApplication(command) {return .application(indexed)}
         }
         let route=Route.decide(command,names:device.appNames(),lookup:device.bundleID(for:))
         if case .conversation=route {
@@ -500,19 +519,14 @@ struct Confirmation {
     private func localRoute(_ command:String) async throws ->Route {
         let t=Local.phrase(command)
         if let verb=["打开一下","打开","切换到","进入","启动","运行"].first(where:t.hasPrefix) {
-            let term=String(t.dropFirst(verb.count)).trim
-            var seen=Set<String>()
-            let candidates=device.appNames()
-            let matcher=SpokenMatch(term)
-            let near=matcher.ranked(candidates,title:{$0}).map{$0.row}
-            let names=near.isEmpty ? candidates.filter{!term.isEmpty && $0.localizedCaseInsensitiveContains(term)} : near
-            let items=names
-                .sorted{$0.localizedStandardCompare($1) == .orderedAscending}.compactMap { app->LaunchRequest? in
-                    guard let id=device.bundleID(for:app),seen.insert(id).inserted else {return nil}
-                    return LaunchRequest(name:app,bundle:id,followUp:"")
-                }
+            let term=LaunchRequest.simpleName(t) ?? String(t.dropFirst(verb.count)).trim
+            let names=Array(Set(device.appNames()).union(device.indexedNames()))
+            let items=AppAlias.candidates(term,names:names,lookup:device.bundleID(for:))
             guard !items.isEmpty else {throw Problem("本机和聚焦中均未找到「"+term+"」。")}
             let n=try await pick("打开哪个应用？",items.map{$0.name})
+            if items.count>1,let heard=LaunchRequest.simpleName(command) {
+                selectedAlias=AppAlias(heard:heard,name:items[n].name,bundle:items[n].bundle)
+            }
             return .application(items[n])
         }
         return .foreground
@@ -660,11 +674,31 @@ struct Confirmation {
         #endif
         let start=tick()
         let front=try? device.scene()
+        #if !TRANSPORT_FIXTURES
+        let prior=lastAppTerm
+        lastAppTerm=nil
+        #endif
         if !dialogue.awaitingBody,let control=ContinuousCommand.parse(raw) {
             try await continuous(control,scene:front)
             return
         }
-        let explicit=LaunchRequest.parse(raw,lookup:device.bundleID(for:))
+        #if !TRANSPORT_FIXTURES
+        if !dialogue.awaitingBody,dialogue.draft==nil,let prior,
+           let corrected=AppAlias.correction(raw),!corrected.isEmpty {
+            let target=try await correctedApplication(corrected)
+            try await activate(target,raw,openOnly:true)
+            try Task.checkCancellation()
+            saveAlias(AppAlias(heard:prior,name:target.name,bundle:target.bundle))
+            lastAppTerm=prior
+            dialogue.app=target
+            finish("已记住「"+prior+"」对应「"+target.name+"」","本机",save:false)
+            return
+        }
+        #endif
+        let explicit=spokenApplication(raw)
+        if !dialogue.awaitingBody,explicit?.followUp.isEmpty != false {
+            lastAppTerm=LaunchRequest.simpleName(raw)
+        }
         #if !TRANSPORT_FIXTURES
         if let goal=DesktopGoal.parse(raw), explicit==nil, !dialogue.awaitingBody || Dialogue.isTask(raw) {
             dialogue.draft=nil;dialogue.awaitingBody=false
@@ -806,6 +840,9 @@ struct Confirmation {
         case .application(let launch):
             try await activate(launch,command,openOnly:launch.followUp.isEmpty)
             try Task.checkCancellation()
+            if let selected=selectedAlias,selected.bundle==launch.bundle {
+                saveAlias(selected);selectedAlias=nil
+            }
             dialogue.app=LaunchRequest(name:launch.name,bundle:launch.bundle,followUp:"")
             if launch.followUp.isEmpty {
                 // WeChat also uses “进入微信” as a button on its welcome screen.
@@ -1587,15 +1624,19 @@ private extension Pilot {
 
     func screenGoal(_ request:String,scene:Scene,command:String,start:Double) async throws ->Bool {
         guard device.control,device.valid(scene),let name=ScreenGoal.target(request) else {return false}
+        let began=tick()
         let labels=try await locate("",in:scene,ocr:false)
         var grounded=ScreenGoal.matches(name,in:labels)
+        trace(.lookup,["method":"screenLabels","count":String(labels.count),"hits":String(grounded.count),"ms":String(millis(began))])
         if grounded.isEmpty,!labels.isEmpty,LocalPlanner.file != nil {
             status="匹配当前窗口"
+            let inference=tick()
             let selected=try await withTaskCancellationHandler(operation:{
                 try await LocalPlanner.shared.destination(name,labels:labels.map{$0.label})
             },onCancel:{lc_cancel_plan()})
             try Task.checkCancellation()
             if let selected {grounded=labels.filter{$0.label==selected}}
+            trace(.lookup,["method":"localDestination","hits":String(grounded.count),"ms":String(millis(inference))])
         }
         if grounded.isEmpty {return false}
         let n=try await pick("选择哪一项？",LocalOption.captions(grounded))
@@ -1843,5 +1884,70 @@ private extension Pilot {
             finish("跟踪到 \(hits) 帧，共 \(frames) 帧","本机",save:false)
         }
         record(Timing(route:"本机 · 连续",total:millis(start)))
+    }
+}
+
+@MainActor extension Pilot {
+    private func refreshVocabulary() {
+        guard let recognizer=voice as? OfflineSpeech else {return}
+        recognizer.vocabulary.set(SpeechWords.make(personal:personalWords,aliases:appAliases,installed:Desktop.installedNames))
+    }
+    @discardableResult func addHotword(_ input:String)->Bool {
+        let word=input.trim
+        guard wordTable?.tokens(word) != nil else {return false}
+        personalWords.removeAll{$0.caseInsensitiveCompare(word) == .orderedSame}
+        personalWords.insert(word,at:0)
+        prefs.set(personalWords,forKey:SpeechWords.storage)
+        refreshVocabulary()
+        return true
+    }
+    func removeHotword(_ word:String) {
+        personalWords.removeAll{$0==word}
+        prefs.set(personalWords,forKey:SpeechWords.storage)
+        refreshVocabulary()
+    }
+
+    private func persistAliases() {
+        prefs.set(try? JSONEncoder().encode(appAliases),forKey:AppAlias.storage)
+        refreshVocabulary()
+    }
+    func removeAlias(_ entry:AppAlias) {
+        appAliases.removeAll{$0.id==entry.id}
+        persistAliases()
+    }
+    private func saveAlias(_ entry:AppAlias) {
+        guard !entry.id.isEmpty else {return}
+        appAliases.removeAll{$0.id==entry.id}
+        if entry.id != ApplicationSearch.key(entry.name) {appAliases.insert(entry,at:0)}
+        persistAliases()
+    }
+    // Preferences may edit a mapping without launching its target.
+    func setAlias(_ heard:String,to target:String) async ->Bool {
+        let name=target.trim
+        guard !heard.trim.isEmpty,!name.isEmpty else {return false}
+        if AppAlias.application(name,aliases:[],lookup:device.bundleID(for:))==nil {await device.refreshApplications()}
+        guard let app=AppAlias.application(name,aliases:[],lookup:device.bundleID(for:)) else {return false}
+        saveAlias(AppAlias(heard:heard.trim,name:app.name,bundle:app.bundle))
+        return true
+    }
+    private func spokenApplication(_ text:String)->LaunchRequest? {
+        var chosen:LaunchRequest?
+        let parsed=LaunchRequest.parse(text) { term in
+            chosen=AppAlias.application(term,aliases:appAliases,lookup:device.bundleID(for:))
+            return chosen?.bundle
+        }
+        guard let parsed,let chosen else {return nil}
+        return LaunchRequest(name:chosen.name,bundle:chosen.bundle,followUp:parsed.followUp)
+    }
+    private func correctedApplication(_ term:String) async throws ->LaunchRequest {
+        if let app=AppAlias.application(term,aliases:[],lookup:device.bundleID(for:)) {return app}
+        status="聚焦搜索应用"
+        await device.refreshApplications()
+        try Task.checkCancellation()
+        if let app=AppAlias.application(term,aliases:[],lookup:device.bundleID(for:)) {return app}
+        let items=AppAlias.candidates(term,names:device.appNames()+device.indexedNames(),lookup:device.bundleID(for:))
+        guard !items.isEmpty else {throw Problem("没有找到「"+term+"」，可以在设置里修改应用名。")}
+        let n=try await pick("打开哪个应用？",items.map{$0.name})
+        return items[n]
     }
 }
