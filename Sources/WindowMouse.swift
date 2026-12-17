@@ -42,7 +42,7 @@ enum WindowMouse {
     static func current(_ scene:Scene)->Bool {
         guard scene.background,let id=scene.id,
               let app=NSRunningApplication(processIdentifier:scene.pid),!app.isTerminated,
-              app.bundleIdentifier==scene.bundle else {return false}
+              (app.bundleIdentifier ?? "")==scene.bundle else {return false}
         return Desktop.info().contains { item in
             (item[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value==scene.pid &&
             (item[kCGWindowNumber as String] as? NSNumber)?.uint32Value==id &&
@@ -84,15 +84,32 @@ enum WindowMouse {
         return false
     }
 
-    static func events(_ action:Action,in scene:Scene) throws ->[CGEvent] {
+    // Only this error guarantees no input was submitted, including AXPress.
+    struct MovedBeforeInput:LocalizedError {
+        var errorDescription:String? {"后台窗口位置已变化。"}
+    }
+    @MainActor private static var sequence=0
+    @MainActor static func events(_ action:Action,in scene:Scene) throws ->[CGEvent] {
         try action.validate()
         guard let id=scene.id,scene.background else {throw Problem("未找到后台目标窗口。")}
         let point=action.point(scene.frame)
         var events=[CGEvent]()
         if action.action == .scroll,let dy=action.dy {
             let delta=Int32(clamping:dy == Int.min ? Int.max : -dy)
-            guard let e=CGEvent(scrollWheelEvent2Source:nil,units:.pixel,wheelCount:1,wheel1:delta,wheel2:0,wheel3:0)
+            // A bare wheel event reaches AppKit with windowNumber 0 even
+            // when the two CG mouse-window fields are set. Seed the event
+            // with an AppKit window association. Only the wheel is posted.
+            let local=CGPoint(x:point.x-scene.frame.minX,y:scene.frame.maxY-point.y)
+            guard let wheel=CGEvent(scrollWheelEvent2Source:nil,units:.pixel,wheelCount:1,wheel1:delta,wheel2:0,wheel3:0),
+                  let e=NSEvent.mouseEvent(with:.mouseMoved,location:local,modifierFlags:[],
+                    timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:Int(id),context:nil,
+                    eventNumber:0,clickCount:0,pressure:0)?.cgEvent?.copy()
             else {throw Problem("无法创建滚动事件。")}
+            e.type = .scrollWheel
+            for field in [CGEventField.scrollWheelEventIsContinuous,.scrollWheelEventDeltaAxis1,
+                          .scrollWheelEventFixedPtDeltaAxis1,.scrollWheelEventPointDeltaAxis1] {
+                e.setIntegerValueField(field,value:wheel.getIntegerValueField(field))
+            }
             e.setIntegerValueField(.scrollWheelEventPointDeltaAxis1,value:Int64(delta))
             events=[e]
         } else {
@@ -101,17 +118,20 @@ enum WindowMouse {
             let local=CGPoint(x:point.x-scene.frame.minX,y:scene.frame.maxY-point.y)
             let types:[NSEvent.EventType]=right ? [.rightMouseDown,.rightMouseUp] : [.leftMouseDown,.leftMouseUp]
             for n in 1...(action.action == .doubleClick ? 2:1) {
+                sequence=sequence%32767+1
                 for type in types {
                     guard let e=NSEvent.mouseEvent(with:type,location:local,modifierFlags:[],
                         timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:Int(id),context:nil,
-                        eventNumber:0,clickCount:n,pressure:type==types.first ? 1:0)?.cgEvent?.copy()
+                        eventNumber:sequence,clickCount:n,pressure:type==types.first ? 1:0)?.cgEvent?.copy()
                     else {throw Problem("无法创建后台鼠标事件。")}
+                    e.setIntegerValueField(.mouseEventNumber,value:Int64(sequence))
                     e.setIntegerValueField(.mouseEventClickState,value:Int64(n))
                     events.append(e)
                 }
             }
         }
         for e in events {
+            e.flags=[]
             // Resetting an already correct location invalidates AppKit's
             // cached local mouseDown coordinates on macOS 14.
             if e.location != point {e.location=point}
@@ -123,20 +143,41 @@ enum WindowMouse {
         return events
     }
 
+    // Treat a press and its release as a single unit. Once down has been
+    // posted, cancellation must release it on the original PID, even if
+    // the window moved. Never retry a partially submitted double click.
+    @MainActor static func dispatch(_ batch:[CGEvent],valid:()->Bool,post:(CGEvent)->Void) async throws {
+        for i in stride(from:0,to:batch.count,by:2) {
+            if i>0 {try await Task.sleep(for:.milliseconds(32))}
+            try Task.checkCancellation()
+            guard valid() else {
+                if i==0 {throw MovedBeforeInput()}
+                throw Problem("双击过程中窗口已变化，已发出第一次点击。")
+            }
+            let down=batch[i]
+            down.timestamp=DispatchTime.now().uptimeNanoseconds
+            post(down)
+            if i+1<batch.count {
+                let up=batch[i+1]
+                defer {
+                    up.timestamp=DispatchTime.now().uptimeNanoseconds
+                    post(up)
+                }
+                try await Task.sleep(for:.milliseconds(12))
+            }
+        }
+    }
+
     @MainActor static func send(_ action:Action,in scene:Scene) async throws ->String {
         try Task.checkCancellation()
-        guard current(scene) else {throw Problem("原后台窗口已变化。")}
-        let job=Task.detached(priority:.userInitiated){try press(action,scene)}
-        if try await withTaskCancellationHandler(operation:{try await job.value},onCancel:{job.cancel()}) {return "AXPress"}
-        let batch=try events(action,in:scene)
-        for (i,event) in batch.enumerated() {
-            if i%2==0 {
-                if i>0 {try await Task.sleep(for:.milliseconds(42))}
-                try Task.checkCancellation()
-                guard current(scene) else {throw Problem("原后台窗口已变化。")}
-            }
-            event.postToPid(scene.pid)
+        try action.validate()
+        guard current(scene) else {throw MovedBeforeInput()}
+        if action.action == .click,action.text?.isEmpty==false {
+            let job=Task.detached(priority:.userInitiated){try press(action,scene)}
+            if try await withTaskCancellationHandler(operation:{try await job.value},onCancel:{job.cancel()}) {return "AXPress"}
         }
+        let batch=try events(action,in:scene)
+        try await dispatch(batch,valid:{current(scene)},post:{$0.postToPid(scene.pid)})
         return "pid"
     }
 }

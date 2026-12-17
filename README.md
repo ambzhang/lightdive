@@ -4,7 +4,7 @@
 
 用语音操作 Mac。说出目标，轻指在本机识别语音、查找应用窗口、匹配控件并执行操作。遇到多个同名按钮，可以接着说「第二个」。执行任务时仍可说「停止」。
 
-**0.4.0 开发版** · macOS 14 及以上 · Intel x86_64 · Swift / AppKit / SwiftUI
+**0.4.1 开发版** · macOS 14 及以上 · Intel x86_64 · Swift / AppKit / SwiftUI
 
 ![轻指操作演示。从听写指令、选择第二个按钮到查看结果，最后连按两次 Esc 暂停。](docs/guide-zh.gif)
 
@@ -70,7 +70,9 @@ open lightdive.app
 
 轻指先尝试辅助功能的 `AXPress`。对自绘控件，可以结合 Vision 文字识别、加减号形状和颜色匹配，把鼠标事件定向投递给目标进程。回执区分按钮响应、界面变化和操作结果未核实。界面变化不能证明消息发送成功。
 
-在 macOS 14 的三个跨进程练习回合中，两次命中被遮住的按钮且前台和指针不变，一次没有收到点击。定向点击使用了 Apple 未公开文档化的 `CGEventSetWindowLocation`，不同系统版本或应用的行为可能不同。滚动属于实验功能，部分应用会主动激活窗口或忽略事件。识别彩色圆球和持续按键可分别使用，目前没有自动游戏控制器。
+窗口移动或缩放时，轻指会在发送前回到同一进程的同一窗口，最多重新定位两次。按下后取消任务也会释放鼠标。已发出的动作不会因画面没有变化而自动重复。
+
+定向点击使用了 Apple 未公开文档化的 `CGEventSetWindowLocation`，不同系统版本或应用的行为可能不同。滚动属于实验功能，部分应用会主动激活窗口或忽略事件。识别彩色圆球和持续按键可分别使用，目前没有自动游戏控制器。
 
 ## 数据和操作范围
 
@@ -88,7 +90,9 @@ bash Tests/voice-replay.sh
 bash test.sh
 ```
 
-后台练习会短暂打开两个空白面板，子进程只向练习父进程投递一次点击。语音回放需要 macOS 的 Tingting 语音。最后一项单独编译兼容测试，使用本机回环模拟服务。
+也可以直接运行已构建的 `lightdive.app/Contents/MacOS/lightdive --check-background-mouse`。自检只向自己启动的空白子窗口发送 24 次单击、1 次双击、1 次右击和两次反向滚动。它核对顺序、坐标、按下与抬起、滚动量、遮挡层命中数，以及前台和指针的变化。自检期间请暂时不要移动鼠标或切换应用。
+
+语音回放需要 macOS 的 Tingting 语音。最后一项单独编译兼容测试，使用本机回环模拟服务。
 
 - [语音输入](Sources/OfflineSpeech.swift) · [任务调度](Sources/Pilot.swift) · [英文指令](Sources/CommandsEN.swift)
 - [后台鼠标](Sources/WindowMouse.swift) · [连续识别与跟踪](Sources/LiveTargets.swift) · [回归测试](Tests/AutomationChecks.swift)

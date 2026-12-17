@@ -70,6 +70,26 @@ private func dotFixture(x:Int) throws ->Data {
     d.backgroundWindows=[]
     try await say("后台点击备忘录的更多",fail:true)
     try expect(d.launches.isEmpty && d.events.count==count+1,"no foreground on missing explicit background")
+    let initialCount=d.events.count
+    d.backgroundWindows=[target]
+    var scans=0
+    d.onControls={ name in
+        scans+=1
+        if scans==1 {
+            d.backgroundWindows[0].frame=CGRect(x:-1050,y:80,width:800,height:600)
+        }
+        return [.init(label:name,x:scans==1 ? 111:777,y:200)]
+    }
+    try await say("后台点击备忘录的保存")
+    try expect(scans==2 && d.events.count==initialCount+1 && d.actions.last?.x==777,"re-resolve after resize before dispatch")
+    d.onControls={ name in
+        d.backgroundWindows[0].frame.origin.x+=10
+        return [.init(label:name,x:222,y:200)]
+    }
+    try await say("后台点击备忘录的保存",fail:true)
+    try expect(d.events.count==initialCount+1,"moving target never receives a stale click")
+    d.onControls={ name in [.init(label:name,x:345,y:250)] }
+    try await checkMousePairs(target)
     let data=try dotFixture(x:80),next=try dotFixture(x:108)
     let first=PixelFrame(data,edge:320)!,second=PixelFrame(next,edge:320)!
     try expect(!first.changed(from:first) && second.changed(from:first),"frame feedback")
@@ -114,71 +134,40 @@ private func dotFixture(x:Int) throws ->Data {
     print("PASS background targeting, window choice and recheck, condition, tracking and key cleanup")
 }
 
-// This fixture sends events only to its own process and never activates another application.
-@MainActor final class BackgroundPractice:NSView {
-    var points=[CGPoint]()
-    override var isFlipped:Bool {true}
-    override func acceptsFirstMouse(for event:NSEvent?)->Bool {true}
-    override func mouseDown(with event:NSEvent) {points.append(convert(event.locationInWindow,from:nil))}
-    static func child(_ args:[String]) throws {
-        let parent=getppid()
-        guard args.count==4,let id=CGWindowID(args[1]),let x=Double(args[2]),let y=Double(args[3]),
-              let window=Desktop.info().first(where:{($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value==id}),
-              (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value==parent,
-              let frame=Desktop.rect(window),frame==CGRect(x:x,y:y,width:300,height:180)
-        else {throw Problem("missing parent fixture")}
-        let scene=Scene(frame:frame,pid:parent,name:"Fixture",bundle:"fixture",id:id,background:true)
-        for event in try WindowMouse.events(.init(action:.click,x:250,y:350),in:scene) {
-            event.postToPid(parent)
-        }
-    }
-    static func run() throws {
-        let app=NSApplication.shared
-        app.setActivationPolicy(.accessory)
-        app.finishLaunching()
-        let rect=CGRect(x:0,y:0,width:300,height:180)
-        let target=NSPanel(contentRect:rect,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
-        let cover=NSPanel(contentRect:rect,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
-        let under=BackgroundPractice(frame:rect),over=BackgroundPractice(frame:rect)
-        target.becomesKeyOnlyIfNeeded=true;cover.becomesKeyOnlyIfNeeded=true
-        target.contentView=under;cover.contentView=over
-        target.center();cover.setFrame(target.frame,display:true)
-        target.orderFrontRegardless();cover.orderFrontRegardless()
-        defer {target.orderOut(nil);cover.orderOut(nil)}
-        let frame=CGRect(x:target.frame.minX,y:CGDisplayBounds(CGMainDisplayID()).height-target.frame.maxY,width:300,height:180)
-        let scene=Scene(frame:frame,pid:ProcessInfo.processInfo.processIdentifier,name:"Fixture",bundle:"fixture",
-                        id:CGWindowID(target.windowNumber),background:true)
-        let ready=Date().addingTimeInterval(0.25)
-        while Date()<ready {
-            if let e=app.nextEvent(matching:.any,until:ready,inMode:.default,dequeue:true) {app.sendEvent(e)}
-        }
-        let pid=NSWorkspace.shared.frontmostApplication?.processIdentifier,mouse=Desktop.mouse
-        for (kind,count) in [(Kind.click,2),(.doubleClick,4),(.rightClick,2),(.scroll,1)] {
-            let events=try WindowMouse.events(.init(action:kind,x:250,y:350,dy:150),in:scene)
-            try expect(events.count==count,"event count")
-            for event in events {
-                if kind == .scroll {
-                    try expect(event.getIntegerValueField(.scrollWheelEventPointDeltaAxis1) == -150,"scroll distance")
-                } else {
-                    try expect(event.getIntegerValueField(.mouseEventWindowUnderMousePointer)==Int64(target.windowNumber),"native window field")
-                }
-                try expect(abs(event.location.x-frame.minX-75)<1 && abs(event.location.y-frame.minY-63)<1,"global position")
+@MainActor private func checkMousePairs(_ target:Scene) async throws {
+    for (kind,count) in [(Kind.click,2),(.doubleClick,4),(.rightClick,2),(.scroll,1)] {
+        let events=try WindowMouse.events(.init(action:kind,x:250,y:350,dy:150),in:target)
+        try expect(events.count==count,"event count")
+        for e in events {
+            try expect(abs(e.location.x+310)<1 && abs(e.location.y-184)<1,"negative display origin")
+            if kind == .scroll {
+                try expect(e.getIntegerValueField(.scrollWheelEventPointDeltaAxis1) == -150,"scroll distance")
+            } else {
+                try expect(e.getIntegerValueField(.mouseEventWindowUnderMousePointer)==Int64(target.id!),"window id")
             }
         }
-        let child=Process()
-        child.executableURL=URL(fileURLWithPath:CommandLine.arguments[0])
-        child.arguments=["--fixture-mouse",String(target.windowNumber),String(Double(frame.minX)),String(Double(frame.minY))]
-        try child.run()
-        let deadline=Date().addingTimeInterval(2)
-        while Date()<deadline,under.points.isEmpty,over.points.isEmpty {
-            if let e=app.nextEvent(matching:.any,until:deadline,inMode:.default,dequeue:true) {app.sendEvent(e)}
-        }
-        child.waitUntilExit()
-        try expect(child.terminationStatus==0,"fixture child")
-        let same=pid==NSWorkspace.shared.frontmostApplication?.processIdentifier
-        print("Background receiver",under.points,"cover",over.points,"pointer delta",hypot(mouse.x-Desktop.mouse.x,mouse.y-Desktop.mouse.y),"focus unchanged",same)
-        try expect(under.points.count==1 && over.points.isEmpty && abs(under.points[0].x-75)<2 && abs(under.points[0].y-63)<2,"covered native target")
-        try expect(same && hypot(mouse.x-Desktop.mouse.x,mouse.y-Desktop.mouse.y)<2,"mouse and focus")
-        print("PASS covered panel, native PID click, no foreground switch or pointer warp")
     }
+    let pair=try WindowMouse.events(.init(action:.doubleClick,x:250,y:350),in:target)
+    let numbers=pair.map{$0.getIntegerValueField(.mouseEventNumber)}
+    try expect(numbers[0]==numbers[1] && numbers[2]==numbers[3] && numbers[0] != numbers[2],"unique pair ids")
+    var sent=[CGEventType]()
+    let task=Task { @MainActor in
+        try await WindowMouse.dispatch(pair,valid:{true}) { e in
+            sent.append(e.type)
+            if sent.count==1 {withUnsafeCurrentTask { $0?.cancel() }}
+        }
+    }
+    do {try await task.value;throw Problem("expected cancellation")} catch is CancellationError {}
+    try expect(sent==[.leftMouseDown,.leftMouseUp],"cancel releases once")
+    sent=[]
+    do {
+        try await WindowMouse.dispatch(pair,valid:{sent.isEmpty},post:{sent.append($0.type)})
+        throw Problem("expected interrupted double click")
+    } catch is WindowMouse.MovedBeforeInput {throw Problem("partial click must never retry")}
+      catch {try expect(sent==[.leftMouseDown,.leftMouseUp],"moved mid-double click")}
+    sent=[]
+    do {
+        try await WindowMouse.dispatch(pair,valid:{false},post:{sent.append($0.type)})
+        throw Problem("expected stale frame")
+    } catch is WindowMouse.MovedBeforeInput {try expect(sent.isEmpty,"safe to rebind before first input")}
 }

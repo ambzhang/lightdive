@@ -228,6 +228,15 @@ final class CommandPanel:NSPanel {
 
 @main struct LightCue {
     @MainActor static func main() {
+        if CommandLine.arguments.dropFirst().first=="--background-receiver" {BackgroundPractice.receive()}
+        if CommandLine.arguments.dropFirst().first=="--check-background-mouse" {
+            Task { @MainActor in
+                do {try await BackgroundPractice.run();exit(0)}
+                catch {print(error.localizedDescription);exit(1)}
+            }
+            RunLoop.main.run()
+            return
+        }
         if CommandLine.arguments.contains("--check-permissions") {
             print("accessibility=\(Access.control) screen=\(Access.screen) microphone=\(Voice.mic)")
             return

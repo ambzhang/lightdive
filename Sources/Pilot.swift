@@ -1711,26 +1711,48 @@ private extension Pilot {
         var receipts=[String]()
         for phrase in parts {
             try Task.checkCancellation()
-            // Rebind only the same window when it moves. Never redirect input to a sibling.
-            if !device.valid(scene) {
-                guard let current=device.windows(scene.bundle).first(where:{$0.pid==scene.pid && $0.id==scene.id})
-                else {throw Problem("刚才选择的后台窗口已关闭。")}
-                scene=current
-            }
-            var action=direct(phrase)
-            if action==nil,let (kind,name)=Local.namedControl(phrase) {
-                guard let option=try await locateControl(name,in:scene) else {
-                    throw Problem("在「"+request.app+"」窗口里没找到「"+name+"」。")
+            func submitToWindow() async throws ->(Action,PixelFrame?,String)? {
+                for attempt in 0...2 {
+                    if attempt>0 {
+                        try await Task.sleep(for:.milliseconds(30))
+                        guard let id=scene.id,let fresh=device.windows(scene.bundle).first(where:{
+                            $0.pid==scene.pid && $0.id==id
+                        }) else {throw Problem("刚才选择的后台窗口已关闭。")}
+                        trace(.lookup,["method":"windowRebind","attempt":String(attempt)])
+                        scene=fresh
+                    }
+                    var action=direct(phrase)
+                    let before:PixelFrame?
+                    do {
+                        guard device.valid(scene) else {throw WindowMouse.MovedBeforeInput()}
+                        if action==nil,let (kind,name)=Local.namedControl(phrase) {
+                            guard let option=try await locateControl(name,in:scene) else {
+                                throw Problem("在「"+request.app+"」窗口里没找到「"+name+"」。")
+                            }
+                            action=Action(action:kind,text:option.label,x:option.x,y:option.y)
+                        }
+                        before=await snapshot(scene)
+                    } catch {
+                        try Task.checkCancellation()
+                        if attempt<2 && (error is WindowMouse.MovedBeforeInput || !device.valid(scene)) {continue}
+                        throw error
+                    }
+                    guard let action else {return nil}
+                    try action.validate()
+                    try Task.checkCancellation()
+                    // Past this point a timeout could mean success. Only a guaranteed
+                    // pre-dispatch geometry change is safe to retry.
+                    do {
+                        guard device.valid(scene) else {throw WindowMouse.MovedBeforeInput()}
+                        trace(.action,["kind":action.action.rawValue,"bundle":scene.bundle,"route":"background",
+                                       "attempt":String(attempt+1)])
+                        let method=try await device.background(action,in:scene)
+                        return (action,before,method)
+                    } catch is WindowMouse.MovedBeforeInput where attempt<2 {continue}
                 }
-                action=Action(action:kind,text:option.label,x:option.x,y:option.y)
+                throw WindowMouse.MovedBeforeInput()
             }
-            guard let action else {return false}
-            try action.validate()
-            let before=await snapshot(scene)
-            try Task.checkCancellation()
-            guard device.valid(scene) else {throw Problem("后台目标位置已变化。")}
-            trace(.action,["kind":action.action.rawValue,"bundle":scene.bundle,"route":"background"])
-            let method=try await device.background(action,in:scene)
+            guard let (action,before,method)=try await submitToWindow() else {return false}
             trace(.applied,["method":method])
             var result=method=="AXPress" ? "按钮已响应":"已发出，未核实界面变化"
             if let before {
@@ -1742,7 +1764,7 @@ private extension Pilot {
             }
             let changed=(try? device.scene().pid) != front?.pid
             if changed {result+="，前台应用已变化"}
-            trace(.receipt,["background":method,"result":result])
+            trace(.receipt,["background":method,"result":result,"frontChanged":String(changed)])
             receipts.append(action.action.label+" · "+result)
         }
         let elapsed=millis(started)

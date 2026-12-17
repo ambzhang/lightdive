@@ -12,9 +12,9 @@ func expect(_ truth:Bool,_ label:String) throws {
     @MainActor static func main() async {
         do {
             let args=Array(CommandLine.arguments.dropFirst())
-            if args.first=="--fixture-mouse" {try BackgroundPractice.child(args);return}
+            if args.first=="--background-receiver" {BackgroundPractice.receive()}
             if args.first=="--automation" {try await automationChecks();print("PASS",checks);return}
-            if args.first=="--background-practice" {try BackgroundPractice.run();return}
+            if args.first=="--background-practice" {try await BackgroundPractice.run();return}
             if args.first=="--icons" {try await symbolChecks(args.dropFirst().first);return}
             if args.first=="--chat-practice" {try ConversationPractice.run();return}
             if args.first=="--apps" {

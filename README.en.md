@@ -4,7 +4,7 @@
 
 Control your Mac by voice. Lightdive transcribes speech, finds a window and locates controls on your device. When several buttons match, say “second” or click a numbered option. Say “stop” to interrupt a running task.
 
-**0.4.0 development build** · macOS 14 or later · Intel x86_64 · Swift / AppKit / SwiftUI
+**0.4.1 development build** · macOS 14 or later · Intel x86_64 · Swift / AppKit / SwiftUI
 
 ![Lightdive walkthrough showing a spoken command, numbered choices, the click result and the double-Esc shortcut](docs/guide-en.gif)
 
@@ -70,7 +70,9 @@ An app-specific click can use a window that is already open in the background. A
 
 Lightdive first tries the Accessibility action `AXPress`. For custom controls it can use Vision OCR, plus/minus shape detection or color matching and send mouse events directly to the target process. Feedback distinguishes a button response, a visual change and an unverified event. A changed image alone cannot confirm message delivery.
 
-In three cross-process trials on macOS 14, two clicks reached the covered panel without moving the pointer or switching foreground apps. One click did not arrive. Targeted clicks use Apple's undocumented `CGEventSetWindowLocation` interface. Behavior can vary across OS versions and apps. Background scrolling is experimental. An app may activate itself or ignore an event. Ball tracking and sustained key presses are independent primitives. Autonomous gameplay is still out of scope for this build.
+If the target moves or resizes before dispatch, Lightdive locates the control again in the same window and process, up to twice. Cancellation after a mouse-down still releases the button. An unchanged image never triggers a repeat click.
+
+Targeted clicks use Apple's undocumented `CGEventSetWindowLocation` interface. Behavior can vary across OS versions and apps. Background scrolling is experimental. An app may activate itself or ignore an event. Ball tracking and sustained key presses are independent primitives. Autonomous gameplay is still out of scope for this build.
 
 ## Privacy and real actions
 
@@ -88,7 +90,9 @@ bash Tests/voice-replay.sh
 bash test.sh
 ```
 
-The background fixture briefly shows two blank panels. Its child process sends one click to the parent fixture. Speech replay uses the macOS Tingting voice. The final command builds compatibility tests separately and runs a loopback mock server.
+You can also run `lightdive.app/Contents/MacOS/lightdive --check-background-mouse` after building. The self-check sends 24 single clicks, one double click, one right click and two opposite scrolls to its own covered child window. It checks event order, locations, press and release pairs, scroll distance, the covering panel, foreground app and pointer movement. Keep the pointer still and avoid switching apps during the check.
+
+Speech replay uses the macOS Tingting voice. The final command builds compatibility tests separately and runs a loopback mock server.
 
 - [Speech input](Sources/OfflineSpeech.swift) · [Task runner](Sources/Pilot.swift) · [English commands](Sources/CommandsEN.swift)
 - [Background mouse](Sources/WindowMouse.swift) · [Visual tracking](Sources/LiveTargets.swift) · [Regression tests](Tests/AutomationChecks.swift)
