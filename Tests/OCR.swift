@@ -6,6 +6,55 @@ import CoreText
 @main
 #endif
 struct OCRCheck {
+    static func rosterImage()throws->Data {
+        let layer=CGContext(data:nil,width:2000,height:1400,bitsPerComponent:8,bytesPerRow:0,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.noneSkipLast.rawValue)!
+        layer.setFillColor(red:1,green:1,blue:1,alpha:1)
+        layer.fill(CGRect(x:0,y:0,width:2000,height:1400))
+        for (value,x,y,size) in [("搜索或提问",90,51,18),("测试甲",128,128,18),("12:20",280,128,15),("测试乙发来视频",128,153,15),("测试丙",128,206,18),("11:32",280,206,15),("这是一条预览",128,231,15),("聊天中的视频",455,205,18)] {
+            let label=NSAttributedString(string:value,attributes:[.font:NSFont.systemFont(ofSize:CGFloat(2*size)),.foregroundColor:NSColor.black])
+            layer.textPosition=CGPoint(x:x*2,y:1400-y*2)
+            CTLineDraw(CTLineCreateWithAttributedString(label),layer)
+        }
+        return try ImageCodec.jpeg(layer.makeImage()!,quality:0.86)
+    }
+    #if LOCAL_TESTS
+    @MainActor static func learnTitles() async throws {
+        guard let folder=SpeechPack.location else {return}
+        let suite="app.lightcue.ocr.words."+UUID().uuidString
+        let prefs=UserDefaults(suiteName:suite)!
+        defer {prefs.removePersistentDomain(forName:suite)}
+        let device=FakeDevice(),voice=OfflineSpeech()
+        let pilot=Pilot(device:device,prefs:prefs,voice:voice)
+        defer {pilot.dismiss()}
+        device.controlImage=try rosterImage()
+        func read(_ command:String) async throws {
+            let shots=device.shots
+            pilot.draft=command
+            pilot.submit()
+            let start=tick()
+            while pilot.busy && tick()-start<12 {try await Task.sleep(for:.milliseconds(25))}
+            try expect(!pilot.busy && !pilot.error && device.shots==shots+1,"one OCR pass per screen command")
+        }
+        try await read("本机读屏")
+        try expect(pilot.contactWords.names.isEmpty,"similar layout in a non-chat window")
+        device.visibleChat=true
+        try await read("本机读屏")
+        let expected=["测试甲","测试丙"]
+        try expect(ContactVocabulary(prefs).names==expected,"OCR learns just titles on this Mac")
+        try expect(voice.vocabulary.get().contacts==expected.sorted(),"speech snapshot updates without a restart")
+        let table=try HotwordTable(folder:folder)
+        let graph=table.graph(voice.vocabulary.get())
+        try expect(expected.allSatisfy{word in table.tokens(word).map{graph.contains($0+" :1.8")} ?? false},"model has both title boosts")
+        pilot.removeContactWord(nil)
+        pilot.setContactLearning(false)
+        try await read("本机查找测试甲")
+        try expect(ContactVocabulary(prefs).names.isEmpty,"paused screen reads do not collect")
+        pilot.setContactLearning(true)
+        try await read("本机查找测试甲")
+        try expect(ContactVocabulary(prefs).names==expected,"lookup learns both visible titles, no previews")
+        print("PASS Vision → chat context → persisted local vocabulary → X-ASR tokens, off/on and one capture")
+    }
+    #endif
     static func main() throws {
         let g=CGContext(data:nil,width:960,height:420,bitsPerComponent:8,bytesPerRow:0,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.noneSkipLast.rawValue)!
         g.setFillColor(red:1,green:1,blue:1,alpha:1)
@@ -54,16 +103,9 @@ struct OCRCheck {
             let search=try Reader.searchLabels(ImageCodec.jpeg(g.makeImage()!,quality:0.95))
             guard search.count==1,search[0].y<450 else {throw Problem("Search OCR selected unrelated text")}
             print("PASS  local Vision OCR finds only the search entrance")
-            let layer=CGContext(data:nil,width:2000,height:1400,bitsPerComponent:8,bytesPerRow:0,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.noneSkipLast.rawValue)!
-            layer.setFillColor(red:1,green:1,blue:1,alpha:1)
-            layer.fill(CGRect(x:0,y:0,width:2000,height:1400))
-            for (value,x,y,size) in [("搜索或提问",90,51,18),("测试甲",128,128,18),("12:20",280,128,15),("测试乙发来视频",128,153,15),("测试丙",128,206,18),("11:32",280,206,15),("这是一条预览",128,231,15),("聊天中的视频",455,205,18)] {
-                let label=NSAttributedString(string:value,attributes:[.font:NSFont.systemFont(ofSize:CGFloat(2*size)),.foregroundColor:NSColor.black])
-                layer.textPosition=CGPoint(x:x*2,y:1400-y*2)
-                CTLineDraw(CTLineCreateWithAttributedString(label),layer)
-            }
+            let image=try rosterImage()
             let target=Scene(frame:CGRect(x:-1040,y:30,width:1000,height:700),pid:7,name:"模拟",bundle:"fixture.ding",id:44)
-            let marks=try ChatVision.lines(ImageCodec.jpeg(layer.makeImage()!,quality:0.86),target,sidebarOnly:false)
+            let marks=try ChatVision.lines(image,target,sidebarOnly:false)
             guard let panel=ChatVision.roster(marks,frame:target.frame),panel.rows.map({$0.name})==["测试甲","测试丙"] else {
                 for v in marks {print(v.text,v.rect)}
                 throw Problem("cannot locate synthetic panel")

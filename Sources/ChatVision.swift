@@ -33,7 +33,12 @@ enum ChatVision {
             try VNImageRequestHandler(data:data,options:[:]).perform([req])
         }
         try Task.checkCancellation()
-        return (req.results ?? []).compactMap { result in
+        return project(req.results ?? [],onto:CGRect(origin:frame.origin,size:CGSize(width:width,height:frame.height)))
+    }
+
+    static func project(_ observations:[VNRecognizedTextObservation],onto frame:CGRect)->[Line] {
+        let width=frame.width
+        return observations.compactMap { result in
             guard let text=result.topCandidates(1).first?.string.trim,!text.isEmpty else {return nil}
             let b=result.boundingBox
             return Line(text:text,rect:CGRect(x:frame.minX+b.minX*width,y:frame.maxY-b.maxY*frame.height,

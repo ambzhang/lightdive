@@ -118,8 +118,40 @@ struct SettingsPane:View {
             }
         }
     }
+    private var chatWordEditor:some View {
+        VStack(alignment:.leading,spacing:6) {
+            Toggle("自动学习联系人和群聊名称",isOn:Binding(
+                get:{session.contactWords.enabled},set:{session.setContactLearning($0)}))
+            Text("仅在本机保留最近识别的 128 个名称。关闭后暂停收录和使用。")
+                .font(.caption).foregroundStyle(Palette.low)
+            if !session.contactWords.names.isEmpty {
+                DisclosureGroup {
+                    HStack {
+                        Text("开启时，再次识别到的名称会重新收录。")
+                            .font(.caption).foregroundStyle(Palette.low)
+                        Spacer()
+                        Button("清空已学名称"){session.removeContactWord(nil)}
+                    }
+                    ForEach(session.contactWords.names,id:\.self) { word in
+                        HStack {
+                            Text(verbatim:word).lineLimit(1)
+                            Spacer()
+                            Button("移除"){session.removeContactWord(word)}.foregroundStyle(Palette.low)
+                        }
+                    }
+                } label:{
+                    HStack {
+                        Text("已学名称")
+                        Text(verbatim:String(session.contactWords.names.count)).foregroundStyle(Palette.low)
+                    }
+                }
+            }
+        }
+    }
     private var wordEditor:some View {
         VStack(alignment:.leading,spacing:10) {
+            chatWordEditor
+            Divider()
             Text("自动增强本机应用名。可添加常用人名和术语，词表仅保存在本机。")
                 .font(.caption).foregroundStyle(Palette.low)
             HStack {

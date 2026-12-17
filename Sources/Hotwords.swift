@@ -60,6 +60,10 @@ struct HotwordTable {
             add(name,"2.0")
             if name != name.lowercased() {add(name.lowercased(),"2.0")}
         }
+        for name in words.contacts {
+            add(name,"1.8")
+            if name != name.lowercased() {add(name.lowercased(),"1.8")}
+        }
         for name in words.automatic {
             // Short Latin names have few acoustic cues in mixed-language speech.
             let score=(name.count<=6 && name.allSatisfy{$0.isASCII && $0.isLetter}) ? "2.0":"1.1"
@@ -81,9 +85,10 @@ struct HotwordTable {
 struct SpeechWords:Equatable {
     static let storage="speech.personalWords.v1"
     var personal:[String]=[]
+    var contacts:[String]=[]
     var automatic:[String]=[]
     var applications:[String]=[]
-    static func make(personal:[String],aliases:[AppAlias],installed:[String])->Self {
+    static func make(personal:[String],aliases:[AppAlias],installed:[String],contacts:[String]=[])->Self {
         func forms(_ name:String)->[String] {
             guard !name.contains("/") else {return []}
             // Spoken product names often omit a vendor prefix. Give the same
@@ -99,7 +104,7 @@ struct SpeechWords:Equatable {
         let common=installed.flatMap(forms).filter{(2...32).contains($0.count)}
         let automatic=Set(common).sorted()
         let products=Set(automatic+aliases.flatMap{forms($0.name)})
-        return Self(personal:preferred,automatic:automatic,applications:products.sorted())
+        return Self(personal:preferred,contacts:contacts,automatic:automatic,applications:products.sorted())
     }
 }
 

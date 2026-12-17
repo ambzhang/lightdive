@@ -118,6 +118,8 @@ struct Delivery {
         var editorRect:CGRect?
         var fromSidebar=false
         var localRows=false
+        // Set only by the local chat parser. Excluded from CodingKeys.
+        var contactTitles=[String]()
         var topProbe:ChatSurface.Row?
         enum CodingKeys:String,CodingKey {
             case group,rows,state,x,y,empty,name,matches,direct,header,draft,button,outgoing,sent

@@ -4,7 +4,7 @@
 
 Control your Mac by voice. Lightdive transcribes speech, finds a window and locates controls on your device. When several buttons match, say “second” or click a numbered option. Say “stop” to interrupt a running task.
 
-**0.4.3 development build** · macOS 14 or later · Intel x86_64 · Swift / AppKit / SwiftUI
+**0.4.4 development build** · macOS 14 or later · Intel x86_64 · Swift / AppKit / SwiftUI
 
 ![Lightdive walkthrough showing a spoken command, numbered choices, the click result and the double-Esc shortcut](docs/guide-en.gif)
 
@@ -36,7 +36,11 @@ Replace example app and button names with ones actually available on your Mac. M
 
 Lightdive waits for about **1.5 seconds** of silence before acting. Pause briefly between “Open” and “TextEdit” and the timer starts over when you resume. Wait until the command is submitted before giving a separate instruction. Adjust **Pause before acting** in Settings from 0.6 to 3 seconds. Timing depends on detected silence. At the fastest setting, a single character gets about 0.3 seconds of extra time to avoid splitting a word. A standalone “stop” skips the extra wait.
 
-In **Settings → Offline hotwords and app names**, add names and terms you use often. Lightdive derives offline hotwords from the names and display titles of installed apps, including product names in multiword titles. Boosting makes a word more likely and can still produce recognition errors.
+**Learn contact and group names automatically** is on by default. During a screen read, control lookup or recipient selection, Lightdive reuses OCR and Accessibility results to learn conversation list titles, verified thread titles and explicitly identified contact or group search results. It skips message previews, bodies and drafts. Learning needs no scheduled screen captures or separate vocabulary download.
+
+The last 128 distinct names stay on this Mac across restarts. Group counts and decorative symbols are stripped. The speech pack skips names it cannot encode. Updates take effect at an utterance boundary. In **Settings → Offline hotwords and app names**, review, remove or clear learned names. Removed names may be learned again. Switching this feature off pauses both learning and use of these names while keeping manual hotwords active.
+
+You can also add your own names and terms. Lightdive derives offline hotwords from the names and display titles of installed apps, including product names in multiword titles. Boosting makes a word more likely and can still produce recognition errors.
 
 Lightdive compares app names, individual words, spellings and pronunciations, then checks Spotlight when needed. Browser candidates come from local web handlers. Correct a Chinese app command on the next turn with “我说的是” (“I meant”) followed by the app name. Choose by number when several apps match. Once the corrected or selected app opens, Lightdive remembers that choice on this Mac and uses it to rank similar pronunciations. Edit or remove mappings in Settings. App name corrections leave dictation, search terms and message bodies unchanged.
 

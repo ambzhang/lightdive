@@ -90,6 +90,9 @@ import AppKit
     reset("你好！😊",people:["陈鑫","陈熙","张三"])
     try await say("给陈鑫发消息说你好！😊")
     try await wait("existing names"){p.choices.count==2}
+    if SpeechPack.location != nil {
+        try expect(p.contactWords.names.prefix(3).elementsEqual(dev.people.map(\.name)),"learn all visible contacts before a selection")
+    }
     try expect(p.choices[0].contains("陈鑫") && p.choices[1].contains("陈熙") && dev.events.isEmpty,"existing candidates")
     try await say("第二个")
     try await completed("你好！😊",row:1)

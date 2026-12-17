@@ -36,6 +36,7 @@ struct Confirmation {
     @Published private(set) var waiting=[String]()
     @Published private(set) var appAliases=[AppAlias]()
     @Published private(set) var personalWords=[String]()
+    @Published private(set) var contactWords:ContactVocabulary
     @Published var pauseSeconds=EndpointPacing.defaultSeconds {
         didSet {
             prefs.set(pauseSeconds,forKey:"speech.pauseSeconds")
@@ -142,6 +143,7 @@ struct Confirmation {
         self.device=device ?? MacDevice()
         self.prefs=prefs
         self.journal=journal
+        contactWords=ContactVocabulary(prefs)
         appAliases=AppAlias.read(prefs)
         personalWords=prefs.stringArray(forKey:SpeechWords.storage) ?? []
         let savedPause=prefs.double(forKey:"speech.pauseSeconds")
@@ -828,7 +830,9 @@ struct Confirmation {
             let image = try await device.grab(target,maxEdge:1600)
             let captured = millis(start)
             try Task.checkCancellation()
-            let result = try await Task.detached(priority:.userInitiated) {try Reader.recognize(image,term)}.value
+            let frame=contactWords.enabled ? target.frame:nil
+            let result = try await Task.detached(priority:.userInitiated) {try Reader.recognize(image,term,rosterFrame:frame)}.value
+            await learnScreenTitles(result.contactTitles,in:target)
             try Task.checkCancellation()
             guard device.valid(target) else {throw Problem("窗口已切换，未显示识别结果。")}
             if result.options.count>1 {
@@ -1104,6 +1108,9 @@ struct Confirmation {
             status="识别当前窗口"
             let rows=await device.visiblePeople(flow,in:scene)
             try Task.checkCancellation()
+            if scene.bundle==flow.bundle,device.valid(scene) {
+                learnContacts(rows.map(\.name))
+            }
             let matcher=SpokenMatch(message.recipient)
             let ordered=rows.sorted{$0.rect.minY<$1.rect.minY}
             let eligible=ordered.filter{$0.group == nil || $0.group == message.isGroup}
@@ -1280,6 +1287,9 @@ struct Confirmation {
             guard device.valid(scene) else {throw Problem("目标窗口已变化，停止操作。")}
             sample=await device.observe(flow,in:scene)
             try Task.checkCancellation()
+        }
+        if let sample,!sample.contactTitles.isEmpty,scene.bundle==flow.bundle,device.valid(scene) {
+            learnContacts(sample.contactTitles)
         }
         return sample
     }
@@ -1714,18 +1724,21 @@ private extension Pilot {
         guard device.valid(scene) else {throw Problem("识别时目标窗口已变化。")}
         if let old=lastVision,old.pid==scene.pid,old.id==scene.id,old.name==name,
            tick()-old.time<1.5,old.frame==image {return old.hits}
-        let job=Task.detached(priority:.userInitiated) { ()->[LocalOption] in
+        let frame=contactWords.enabled ? scene.frame:nil
+        let job=Task.detached(priority:.userInitiated) { ()->([LocalOption],[String]) in
             if let icon {
                 let hits=icon.options(in:image)
-                if !hits.isEmpty {return hits}
+                if !hits.isEmpty {return (hits,[])}
             }
             if let color=BallColor(name),let frame=PixelFrame(image,edge:720) {
                 let hits=frame.circles(color)
-                if !hits.isEmpty {return hits}
+                if !hits.isEmpty {return (hits,[])}
             }
-            return (try? Reader.recognize(image,name,exact:true).options) ?? []
+            guard let result=try? Reader.recognize(image,name,exact:true,rosterFrame:frame) else {return ([],[])}
+            return (result.options,result.contactTitles)
         }
-        let hits=await withTaskCancellationHandler(operation:{await job.value},onCancel:{job.cancel()})
+        let (hits,titles)=await withTaskCancellationHandler(operation:{await job.value},onCancel:{job.cancel()})
+        await learnScreenTitles(titles,in:scene)
         try Task.checkCancellation()
         guard device.valid(scene) else {throw Problem("目标窗口已变化。")}
         let time=tick()
@@ -1923,7 +1936,32 @@ private extension Pilot {
 @MainActor extension Pilot {
     private func refreshVocabulary() {
         guard let recognizer=voice as? OfflineSpeech else {return}
-        recognizer.vocabulary.set(SpeechWords.make(personal:personalWords,aliases:appAliases,installed:Desktop.installedNames))
+        recognizer.vocabulary.set(SpeechWords.make(personal:personalWords,aliases:appAliases,installed:Desktop.installedNames,
+                                                   contacts:contactWords.active))
+    }
+    func setContactLearning(_ enabled:Bool) {
+        contactWords.setEnabled(enabled,in:prefs)
+        refreshVocabulary()
+    }
+    func removeContactWord(_ word:String?) {
+        contactWords.remove(word,in:prefs)
+        refreshVocabulary()
+    }
+    private func learnScreenTitles(_ titles:[String],in scene:Scene) async {
+        guard contactWords.enabled,!titles.isEmpty,!Task.isCancelled,device.valid(scene) else {return}
+        if !Dialogue.chatName(scene.name),scene.bundle != DirectMessage.weChatID {
+            guard await device.hasChat(in:scene),device.valid(scene) else {return}
+        }
+        learnContacts(titles)
+    }
+    private func learnContacts(_ titles:[String]) {
+        guard contactWords.enabled,!titles.isEmpty,!Task.isCancelled,let table=wordTable else {return}
+        var next=contactWords
+        next.learn(titles,table:table,in:prefs)
+        guard next != contactWords else {return}
+        let changed=next.active != contactWords.active
+        contactWords=next
+        if changed {refreshVocabulary()}
     }
     @discardableResult func addHotword(_ input:String)->Bool {
         let word=input.trim

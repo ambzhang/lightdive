@@ -39,7 +39,7 @@ func expect(_ truth:Bool,_ label:String) throws {
             }
             if args.first=="--goals" {try await goalChecks();return}
             if args.first=="--global" {try await globalChecks();return}
-            if args.first=="--ocr" {try OCRCheck.main();return}
+            if args.first=="--ocr" {try OCRCheck.main();try await OCRCheck.learnTitles();return}
             if args.first=="--speed" {try await speedTrial();return}
             if args.first=="--replay" {try await Replay.run(Array(args.dropFirst()));return}
             try quickChecks()

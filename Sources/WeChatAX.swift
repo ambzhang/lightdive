@@ -62,6 +62,7 @@ enum WeChatAX {
                     ui.searchResults=true
                     if flow.stage == .contact {
                         ui.contacts=results(item,in:frame,area:area,until:end)
+                        ui.typedSearchTitles=ui.contacts.map(\.name)
                     }
                 }
                 continue

@@ -14,6 +14,7 @@ enum Reader {
         var text:String
         var mark:Action?
         var options=[LocalOption]()
+        var contactTitles=[String]()
     }
     static func searchLabels(_ image:Data)throws->[LocalOption] {
         let reader=VNRecognizeTextRequest()
@@ -28,7 +29,7 @@ enum Reader {
         }
         return LocalOption.ordered(labels)
     }
-    static func recognize(_ image:Data,_ term:String,exact:Bool=false) throws -> Result {
+    static func recognize(_ image:Data,_ term:String,exact:Bool=false,rosterFrame:CGRect?=nil) throws -> Result {
         let reader = VNRecognizeTextRequest()
         reader.recognitionLevel = .accurate
         reader.recognitionLanguages = ["zh-Hans","en-US"]
@@ -38,6 +39,14 @@ enum Reader {
         try Task.checkCancellation()
         let lines = (reader.results ?? []).compactMap {$0.topCandidates(1).first}
         if lines.isEmpty {throw Problem("本机没有识别到文字。请让目标区域清晰可见。")}
+        var result=try match(lines,term,exact:exact)
+        if let frame=rosterFrame {
+            let labels=ChatVision.project(reader.results ?? [],onto:frame)
+            result.contactTitles=ChatVision.roster(labels,frame:frame)?.rows.map(\.name) ?? []
+        }
+        return result
+    }
+    private static func match(_ lines:[VNRecognizedText],_ term:String,exact:Bool)throws->Result {
         if term.isEmpty {
             return Result(text:lines.map{$0.string}.joined(separator:"\n").clipped(12000),mark:nil)
         }

@@ -158,6 +158,9 @@ struct ChatLayout {
                 result.ui.rows.append(row)
                 if n.selected {result.ui.header=name;result.ui.headerGroup=row.group}
                 if result.ui.searchResults {
+                    // A guessed recipient type is useful for navigation but
+                    // not evidence of a contact or group in search history.
+                    if row.group != nil {result.ui.typedSearchTitles.append(name)}
                     let group=row.group ?? (flow?.isGroup == true)
                     result.ui.contacts.append(.init(name:name,x:1000*(n.rect.midX-frame.minX)/frame.width,y:1000*(n.rect.midY-frame.minY)/frame.height,direct:!group,group:group))
                 }

@@ -83,6 +83,11 @@
 "已完成单击" = "Clicked";
 "离线热词与应用纠错" = "Offline hotwords and app names";
 "自动增强本机应用名。可添加常用人名和术语，词表仅保存在本机。" = "App names are boosted automatically. Add personal names and terms here. Your vocabulary stays on this Mac.";
+"自动学习联系人和群聊名称" = "Learn contact and group names automatically";
+"仅在本机保留最近识别的 128 个名称。关闭后暂停收录和使用。" = "The last 128 names stay on this Mac. Turn this off to stop learning and using them.";
+"开启时，再次识别到的名称会重新收录。" = "When enabled, names can be learned again.";
+"清空已学名称" = "Clear learned names";
+"已学名称" = "Learned names";
 "添加一个热词" = "Add a hotword";
 "添加" = "Add";
 "移除" = "Remove";

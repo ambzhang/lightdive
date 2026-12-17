@@ -56,6 +56,43 @@ import Foundation
     let suite="app.lightcue.vocabulary."+UUID().uuidString
     let prefs=UserDefaults(suiteName:suite)!
     defer {prefs.removePersistentDomain(forName:suite)}
+    do {
+        var cache=ContactVocabulary(prefs)
+        try expect(cache.enabled && cache.names.isEmpty,"automatic learning defaults on")
+        let chat=HotwordTable(text:"▁测 0\n▁试 1\n▁群 2\n▁甲 3\n▁乙 4\n▁打 5\n▁开 6\n▁A 7\n▁a 8\n▁微 9\n▁信 10")
+        cache.learn(["测试甲","测试群（35人）","测试群 (12)","测试甲","🌻测试乙✨","A","a","未知词"],table:chat,in:prefs)
+        try expect(cache.names==["测试甲","测试群","测试乙","A"],"canonicalize, encode and deduplicate titles")
+        for bad in ["测试甲\n预览","今天 12:20","甲：乙","群...","群…","甲/乙","测试:2","12:30","2025年3月8日","123","https://example.org","   "] {
+            try expect(ContactVocabulary.spokenName(bad)==nil,"omit malformed or truncated labels")
+        }
+        let words=SpeechWords.make(personal:["测试甲"],aliases:[],installed:[],contacts:cache.active)
+        let tokens=chat.graph(words)
+        try expect(tokens.contains("▁测 ▁试 ▁群 :1.8") && tokens.contains("▁测 ▁试 ▁甲 :2.0") &&
+                   !tokens.contains("▁测 ▁试 ▁甲 :1.8") && !tokens.contains("▁打 ▁开"),"contact priority without launch grammar")
+        let recognizer=OfflineSpeech()
+        let test=Pilot(device:FakeDevice(),prefs:prefs,voice:recognizer)
+        defer {test.dismiss()}
+        try expect(test.contactWords==cache && recognizer.vocabulary.get().contacts==cache.active,"restart and load contacts")
+        test.removeContactWord("测试乙")
+        try expect(!ContactVocabulary(prefs).names.contains("测试乙"),"forget one")
+        test.setContactLearning(false)
+        var paused=ContactVocabulary(prefs)
+        paused.learn(["测试乙"],table:chat,in:prefs)
+        try expect(!paused.enabled && !paused.names.contains("测试乙") && recognizer.vocabulary.get().contacts.isEmpty,"pause survives restart and prevents learning")
+        test.setContactLearning(true)
+        try expect(recognizer.vocabulary.get().contacts==paused.names.sorted(),"resume without reentry")
+        test.removeContactWord(nil)
+        try expect(ContactVocabulary(prefs).names.isEmpty && recognizer.vocabulary.get().contacts.isEmpty,"clear persisted and active names")
+        let binary=HotwordTable(text:"▁测 0\n▁试 1\n▁0 2\n▁1 3\n0 4\n1 5")
+        let names=(0..<ContactVocabulary.limit).map{"测试"+String($0,radix:2)}
+        cache=ContactVocabulary(prefs)
+        cache.learn(names,table:binary,in:prefs)
+        cache.learn(["测试0","测试10000000"],table:binary,in:prefs)
+        try expect(cache.names.count==ContactVocabulary.limit && cache.names.first=="测试0" && !cache.names.contains(names.last!),"recent names displace stale entries")
+        cache.remove(nil,in:prefs)
+        let forged=try Delivery.Observation.decode(#"{"state":"contact","rows":[{"name":"ignored"}],"contactTitles":["ignored"],"localRows":true}"#)
+        try expect(forged.contactTitles.isEmpty && !forged.localRows,"only locally identified rows can supply words")
+    }
     let d=FakeDevice()
     d.names["microsoft edge"]="fixture.edge"
     d.names["firefox"]="fixture.firefox"

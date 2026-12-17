@@ -101,6 +101,9 @@ import AppKit
     try expect(!empty.analyse().chat,"standalone search box is not a chat")
     try await say("给第一个对话发消息说你好")
     try await sent("fixture.ding")
+    if SpeechPack.location != nil {
+        try expect(p.contactWords.names==["测试甲","测试乙"],"learn all visible titles, never the preview or outgoing text")
+    }
     // A foreground conversation supersedes a previously used application.
     dev.activeBundle="fixture.lark";dev.actions=[]
     try await say("给当前会话发消息说你好")
@@ -113,10 +116,14 @@ import AppKit
     try await wait("body"){!p.busy && p.reply.contains("要发什么")}
     try await say("明天见")
     try await sent("fixture.custom","明天见")
+    p.removeContactWord(nil)
     reset("fixture.notes",search:true)
     try await say("在星聊里找到测试甲然后发消息说你好")
     try await wait("search and send"){!p.busy}
     try expect(!p.error && dev.activeBundle=="fixture.custom" && dev.typed==["测试甲","你好"],"find with app "+p.reply+" "+String(describing:dev.typed))
+    if SpeechPack.location != nil {
+        try expect(p.contactWords.names==["测试乙"],"learn typed search results, ignore a guessed identity")
+    }
     reset("fixture.custom",chat:true)
     try await say("给第一个对话发消息说你好")
     try await sent("fixture.custom")

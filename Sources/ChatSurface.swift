@@ -23,6 +23,7 @@ struct ChatSurface {
     var editor:(rect:CGRect,value:String,focused:Bool)?
     var send:CGRect?
     var contacts=[Delivery.Candidate]()
+    var typedSearchTitles=[String]()
     var sentText:String?
 
     func observation(for flow:Delivery,in scene:Scene)->Delivery.Observation? {
@@ -74,6 +75,7 @@ struct ChatSurface {
                 result.append(.init(name:row.name,x:center.0,y:center.1,direct:row.group.map{!$0},group:row.group))
             }
             var obs=Delivery.Observation(rows:result,state:"list")
+            obs.contactTitles=visible.map(\.name)
             obs.fromSidebar=true
             obs.sidebarRight=sidebar.maxX
             return obs
@@ -84,6 +86,7 @@ struct ChatSurface {
             guard searchResults,search?.value==flow.query else {return nil}
             var obs=Delivery.Observation(rows:contacts,state:"contact")
             obs.localRows=true
+            obs.contactTitles=typedSearchTitles
             return obs
         case .editor,.dispatch,.verify:
             guard let header,!header.isEmpty,let editor,let p=point(editor.rect) else {return nil}
