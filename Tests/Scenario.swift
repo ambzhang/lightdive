@@ -64,6 +64,8 @@ import CoreGraphics
     var events:[Kind]{actions.map(\.action)}
     var typed:[String]{actions.filter{$0.action == .type}.compactMap{$0.value}}
     var names=["系统设置":SystemPage.bundle,"系统偏好设置":SystemPage.bundle,"钉钉":"fixture.ding","dingtalk":"fixture.ding","my":"fixture.short","my app":"fixture.long","备忘录":"fixture.notes","日历":"fixture.calendar"]
+    var webHandlers=[String]()
+    func browserNames()->[String] {webHandlers}
     var indexedApps=[String:String]()
     func indexedNames()->[String] {searches>0 ? Array(indexedApps.keys):[]}
     func bundleID(for name:String)->String? {names[name.lowercased()] ?? (searches>0 ? indexedApps[name]:nil)}

@@ -124,14 +124,48 @@ enum Desktop {
                        "iterm":"com.googlecode.iterm2","iterm2":"com.googlecode.iterm2","快捷指令":"com.apple.shortcuts",
                        "脚本编辑器":"com.apple.ScriptEditor2","自动操作":"com.apple.Automator","钥匙串访问":"com.apple.keychainaccess",
                        "计算器":"com.apple.calculator","日历":"com.apple.iCal","文本编辑":"com.apple.TextEdit",
-                       "预览":"com.apple.Preview","浏览器":"com.apple.Safari","邮件":"com.apple.mail","音乐":"com.apple.Music",
+                       "预览":"com.apple.Preview","邮件":"com.apple.mail","音乐":"com.apple.Music",
                        "提醒事项":"com.apple.reminders","系统设置":SystemPage.bundle,"系统偏好设置":SystemPage.bundle,"系统设定":SystemPage.bundle,"system settings":SystemPage.bundle,"system preferences":SystemPage.bundle,"照片":"com.apple.Photos",
-                       "微信":DirectMessage.weChatID,"谷歌浏览器":"com.google.Chrome","钉钉":"com.alibaba.DingTalkMac","dingtalk":"com.alibaba.DingTalkMac","信息":"com.apple.MobileSMS","飞书":"com.electron.lark","chrome":"com.google.Chrome"]
+                       "微信":DirectMessage.weChatID,"钉钉":"com.alibaba.DingTalkMac","dingtalk":"com.alibaba.DingTalkMac","信息":"com.apple.MobileSMS","飞书":"com.electron.lark"]
     static let appDirectories = ["/Applications","/System/Applications","/System/Applications/Utilities",NSHomeDirectory()+"/Applications"]
-    static let installedNames:[String] = appDirectories.flatMap { base -> [String] in
-        let list=(try? FileManager.default.contentsOfDirectory(at:URL(fileURLWithPath:base),includingPropertiesForKeys:nil,options:[.skipsHiddenFiles])) ?? []
-        return list.filter{$0.pathExtension=="app"}.map{$0.deletingPathExtension().lastPathComponent}
-    }
+    private static let installed:[String:URL] = {
+        var entries=[String:URL]()
+        for base in appDirectories {
+            let list=(try? FileManager.default.contentsOfDirectory(at:URL(fileURLWithPath:base),includingPropertiesForKeys:nil,options:[.skipsHiddenFiles])) ?? []
+            for url in list where url.pathExtension.lowercased()=="app" {
+                let file=url.deletingPathExtension().lastPathComponent
+                let title=FileManager.default.displayName(atPath:url.path)
+                let display=title.lowercased().hasSuffix(".app") ? String(title.dropLast(4)):title
+                for name in [file,display] where !name.isEmpty && entries[name]==nil {entries[name]=url}
+            }
+        }
+        return entries
+    }()
+    static let installedNames=Array(installed.keys)
+    static let webScheme=URL(string:"https://example.invalid/")!
+    // A URL handler can also be a link dispatcher. Combine Launch Services
+    // with bundle declarations, even when an index is unavailable at startup.
+    static let browsers:[URL] = {
+        let workspace=NSWorkspace.shared
+        let registered=Set(workspace.urlsForApplications(toOpen:webScheme))
+        let preferred=workspace.urlForApplication(toOpen:webScheme)
+        var result=[String:URL]()
+        for url in registered.union(installed.values) {
+            guard let bundle=Bundle(url:url),let id=bundle.bundleIdentifier else {continue}
+            let types=bundle.object(forInfoDictionaryKey:"CFBundleURLTypes") as? [[String:Any]] ?? []
+            let schemes=Set(types.flatMap{$0["CFBundleURLSchemes"] as? [String] ?? []})
+            guard registered.contains(url) || schemes.isSuperset(of:["http","https"]) else {continue}
+            let docs=bundle.object(forInfoDictionaryKey:"CFBundleDocumentTypes") as? [[String:Any]] ?? []
+            let rendersHTML=docs.contains{ doc in
+                (doc["LSItemContentTypes"] as? [String] ?? []).contains("public.html") ||
+                (doc["CFBundleTypeExtensions"] as? [String] ?? []).contains("html")
+            }
+            if rendersHTML || preferred==url {result[id]=url}
+        }
+        return Array(result.values)
+    }()
+    static let browserIDs=Set(browsers.compactMap{Bundle(url:$0)?.bundleIdentifier})
+    static let browserNames=browsers.map{$0.deletingPathExtension().lastPathComponent}
     static func names()->[String] {
         let active=NSWorkspace.shared.runningApplications.filter{$0.activationPolicy == .regular && $0.processIdentifier != myPID}.compactMap{$0.localizedName}
         return Array(Set(Array(aliases.keys)+active+installedNames))
@@ -148,6 +182,10 @@ enum Desktop {
         if SystemPage.names.contains(ApplicationSearch.key(key)) || key=="设置" {
             return NSWorkspace.shared.urlForApplication(withBundleIdentifier:SystemPage.bundle)
         }
+        if key=="浏览器" {return NSWorkspace.shared.urlForApplication(toOpen:webScheme)}
+        if let url=installed[name],FileManager.default.fileExists(atPath:url.path) {return url}
+        if let url=browsers.first(where:{$0.deletingPathExtension().lastPathComponent.lowercased()==key}),
+           FileManager.default.fileExists(atPath:url.path) {return url}
         if let bid = aliases[key],let u = NSWorkspace.shared.urlForApplication(withBundleIdentifier:bid) {return u}
         if let u = NSWorkspace.shared.runningApplications.first(where:{matchesApp($0,key)})?.bundleURL {return u}
         let fileName = key == "钉钉" ? "dingtalk" : key

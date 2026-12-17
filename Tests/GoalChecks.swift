@@ -120,7 +120,9 @@ import Foundation
     let entry=LocalOption(label:"搜索",x:77,y:60)
     let field=LocalOption(label:"搜索框",x:410,y:220)
     var probes=0
-    dev.activeBundle="com.microsoft.edgemac"
+    dev.names["fixture navigator"]="test.navigator"
+    dev.webHandlers=["fixture navigator"]
+    dev.activeBundle="test.navigator"
     dev.onSearch={ [weak dev] in
         if dev?.events.first != .click {return SearchPanel(buttons:[entry])}
         probes+=1
@@ -132,7 +134,7 @@ import Foundation
     try await command("在搜索栏里输入「星光」")
     try expect(dev.events==[.key,.type] && dev.actions.first?.value=="cmd+f" && dev.typed==["星光"],"native hidden search shortcut")
     reset()
-    dev.activeBundle="com.microsoft.edgemac"
+    dev.activeBundle="test.navigator"
     dev.searchIcons=[entry]
     dev.onSearch={ [weak dev] in SearchPanel(fields:dev?.events.first == .click ? [field]:[]) }
     try await command("点击搜索框然后输入蓝天")

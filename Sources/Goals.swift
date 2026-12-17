@@ -131,12 +131,35 @@ enum ScreenGoal {
         let match=SpokenMatch(text)
         let exact=labels.filter{match.score($0.label)==1}
         if !exact.isEmpty {return exact}
-        let terms=[["设置","偏好设置","settings","preferences"],["下载","下载内容","downloads"],
-                   ["主页","首页","home"],["下一步","继续","next","continue"],["返回","上一步","back"],
-                   ["收藏","收藏夹","书签","bookmarks"],["历史","历史记录","浏览记录","浏览历史","之前打开过的网页","以前打开过的网页","刚才浏览过的网页","history","browsing history"],["个人中心","个人资料","我的","profile"]]
-        let aliases=terms.first{$0.contains(text.lowercased())} ?? []
-        let same=labels.filter{aliases.contains($0.label.lowercased())}
-        if !same.isEmpty {return same}
-        return match.ranked(labels,title:{$0.label}).map{$0.row}
+        let near=match.ranked(labels,phonetic:true,title:{$0.label}).map{$0.row}
+        if !near.isEmpty {return near}
+        guard match.key.count>=2 else {return []}
+        return labels.filter { label in
+            let key=SpokenMatch.normalized(label.label)
+            return key.hasSuffix(match.key) && key.count<=match.key.count*2
+        }
+    }
+}
+
+/// A user's choice is useful again when the same app offers the same labels.
+/// Never persist screen text, learn coordinates, or learn a model prediction.
+struct DestinationChoices {
+    private struct Context:Hashable {
+        let bundle:String
+        let goal:String
+        let labels:[String]
+        init(_ name:String,_ app:String,_ choices:[LocalOption]) {
+            bundle=app;goal=SpokenMatch.normalized(name);labels=choices.map{$0.label}.sorted()
+        }
+    }
+    private var selections=[Context:String]()
+    mutating func remember(_ name:String,bundle:String,choices:[LocalOption],label:String) {
+        guard !bundle.isEmpty,choices.count>1,choices.filter({$0.label==label}).count==1 else {return}
+        selections[Context(name,bundle,choices)]=label
+    }
+    func preferred(_ name:String,bundle:String,in choices:[LocalOption])->[LocalOption] {
+        guard choices.count>1,let label=selections[Context(name,bundle,choices)] else {return choices}
+        let live=choices.filter{$0.label==label}
+        return live.count==1 ? live:choices
     }
 }

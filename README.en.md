@@ -4,7 +4,7 @@
 
 Control your Mac by voice. Lightdive transcribes speech, finds a window and locates controls on your device. When several buttons match, say “second” or click a numbered option. Say “stop” to interrupt a running task.
 
-**0.4.2 development build** · macOS 14 or later · Intel x86_64 · Swift / AppKit / SwiftUI
+**0.4.3 development build** · macOS 14 or later · Intel x86_64 · Swift / AppKit / SwiftUI
 
 ![Lightdive walkthrough showing a spoken command, numbered choices, the click result and the double-Esc shortcut](docs/guide-en.gif)
 
@@ -36,9 +36,11 @@ Replace example app and button names with ones actually available on your Mac. M
 
 Lightdive waits for about **1.5 seconds** of silence before acting. Pause briefly between “Open” and “TextEdit” and the timer starts over when you resume. Wait until the command is submitted before giving a separate instruction. Adjust **Pause before acting** in Settings from 0.6 to 3 seconds. Timing depends on detected silence. At the fastest setting, a single character gets about 0.3 seconds of extra time to avoid splitting a word. A standalone “stop” skips the extra wait.
 
-In **Settings → Offline hotwords and app names**, add names and terms you use often. Lightdive also boosts common app names. Boosting makes a word more likely and can still produce recognition errors.
+In **Settings → Offline hotwords and app names**, add names and terms you use often. Lightdive derives offline hotwords from the names and display titles of installed apps, including product names in multiword titles. Boosting makes a word more likely and can still produce recognition errors.
 
-For Chinese app commands, correct a misheard name on the next turn with “我说的是 Edge 浏览器” (“I meant the Edge browser”). Lightdive remembers the correction after it opens the app. It can also look up apps in Spotlight and remember your numbered choice among similar matches. Edit or remove mappings in Settings. Hotwords and corrections stay on this Mac. App name corrections leave dictated messages unchanged.
+Lightdive compares app names, individual words, spellings and pronunciations, then checks Spotlight when needed. Browser candidates come from local web handlers. Correct a Chinese app command on the next turn with “我说的是” (“I meant”) followed by the app name. Choose by number when several apps match. Once the corrected or selected app opens, Lightdive remembers that choice on this Mac and uses it to rank similar pronunciations. Edit or remove mappings in Settings. App name corrections leave dictation, search terms and message bodies unchanged.
+
+For page navigation, Lightdive compares the request with current window labels. The local model can select a visible label when direct matching fails. It can make mistakes. During the session, an explicit choice among the same labels in the same app can be reused at the current location. Starting a new session clears page choices. Model predictions are never saved as preferences.
 
 ## Build on an Intel Mac
 

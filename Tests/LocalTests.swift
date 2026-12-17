@@ -18,6 +18,18 @@ func expect(_ truth:Bool,_ label:String) throws {
             if args.first=="--background-practice" {try await BackgroundPractice.run();return}
             if args.first=="--icons" {try await symbolChecks(args.dropFirst().first);return}
             if args.first=="--chat-practice" {try ConversationPractice.run();return}
+            if args.first=="--installed-vocabulary" {
+                let device=MacDevice()
+                let names=device.appNames()
+                let handlers=device.browserNames()
+                print("Registered browsers",handlers.count)
+                for term in args.dropFirst() {
+                    let start=tick()
+                    let rows=AppAlias.candidates(term,names:names,browsers:handlers,lookup:device.bundleID(for:))
+                    print(term,rows.map{$0.name},millis(start),"ms")
+                }
+                return
+            }
             if args.first=="--apps" {
                 for name in ["终端","终端机","Terminal","Terminal.app","/System/Applications/Utilities/Terminal.app","file:///System/Applications/Utilities/Terminal.app"] {
                     guard let u=Desktop.appURL(name),let id=Bundle(url:u)?.bundleIdentifier,id=="com.apple.Terminal" else {throw Problem("未能定位 "+name)}

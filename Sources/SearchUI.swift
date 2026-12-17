@@ -8,7 +8,7 @@ enum SearchUI {
         ["搜索框","搜索栏","搜索输入框","搜索条","查找框","查询框","检索框","searchbox","searchfield"].contains(SpeechBoundary.key(term))
     }
     static func browser(_ bundle:String)->Bool {
-        ["com.apple.Safari","com.google.Chrome","com.microsoft.edgemac","org.mozilla.firefox","com.brave.Browser","company.thebrowser.Browser"].contains(bundle)
+        Desktop.browserIDs.contains(bundle)
     }
     static func matches(_ description:String)->Bool {
         let t=description.lowercased()

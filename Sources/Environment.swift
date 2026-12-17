@@ -7,6 +7,8 @@ import AppKit
     func key(_ key:KeyStroke,down:Bool,in scene:Scene)throws
     func appNames()->[String]
     func indexedNames()->[String]
+    func browserNames()->[String]
+    func isBrowser(_ id:String)->Bool
     func openFolder(_ directory:FileManager.SearchPathDirectory)throws
     var copyRevision:Int? {get}
     func fields(_ name:String,in scene:Scene) async ->[LocalOption]
@@ -43,6 +45,8 @@ import AppKit
 }
 extension Device {
     func indexedNames()->[String] {[]}
+    func browserNames()->[String] {[]}
+    func isBrowser(_ id:String)->Bool {browserNames().contains{bundleID(for:$0)==id}}
     var chatRead:[String:String] {[:]}
     func isLaunched(_ bundle:String)->Bool {false}
 }
@@ -78,6 +82,8 @@ extension Device {
     }
     func appNames()->[String] {Desktop.names()}
     func indexedNames()->[String] {Array(catalog.names)}
+    func browserNames()->[String] {Desktop.browserNames}
+    func isBrowser(_ id:String)->Bool {SearchUI.browser(id)}
     var copyRevision:Int? {NSPasteboard.general.changeCount}
     func openFolder(_ directory:FileManager.SearchPathDirectory)throws {
         guard let url=FileManager.default.urls(for:directory,in:.userDomainMask).first,

@@ -7,7 +7,10 @@ enum Replay {
         guard let location=SpeechPack.location else {throw Problem("Missing local model")}
         let seconds=ProcessInfo.processInfo.environment["LIGHTDIVE_REPLAY_PAUSE"].flatMap(Double.init) ?? EndpointPacing.defaultSeconds
         let start=tick()
-        let vocabulary=SpeechWords.make(personal:[],aliases:[],installed:Desktop.installedNames)
+        let corrections=ProcessInfo.processInfo.environment["LIGHTDIVE_REPLAY_APPLICATION"].map {
+            [AppAlias(heard:"",name:$0,bundle:"fixture.app")]
+        } ?? []
+        let vocabulary=SpeechWords.make(personal:[],aliases:corrections,installed:Desktop.installedNames)
         let decoder=try LocalDecoder(location,words:vocabulary)
         try expect(decoder.enhanced,"native hotwords enabled")
         print("Offline decoder ready in \(millis(start)) ms")

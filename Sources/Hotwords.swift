@@ -59,12 +59,21 @@ struct HotwordTable {
         for name in words.personal {
             add(name,"2.0")
             if name != name.lowercased() {add(name.lowercased(),"2.0")}
-            if name.lowercased()=="edge" {
-                add("打开 Edge","1.9")
-                add("打开 edge","1.9")
+        }
+        for name in words.automatic {
+            // Short Latin names have few acoustic cues in mixed-language speech.
+            let score=(name.count<=6 && name.allSatisfy{$0.isASCII && $0.isLetter}) ? "2.0":"1.1"
+            add(name,score)
+            if name != name.lowercased() {add(name.lowercased(),score)}
+        }
+        // Condition recognition on the launch grammar for all products. A
+        // personal term alone is never assumed to be an application.
+        for name in words.applications {
+            for verb in LaunchRequest.launchWords {
+                add(verb+" "+name,"1.9")
+                if name != name.lowercased() {add(verb+" "+name.lowercased(),"1.9")}
             }
         }
-        for name in words.automatic {add(name,"1.1")}
         return lines.joined(separator:"/")
     }
 }
@@ -73,19 +82,24 @@ struct SpeechWords:Equatable {
     static let storage="speech.personalWords.v1"
     var personal:[String]=[]
     var automatic:[String]=[]
+    var applications:[String]=[]
     static func make(personal:[String],aliases:[AppAlias],installed:[String])->Self {
-        let apps=Set(installed.map(ApplicationSearch.key))
-        var preferred=personal+aliases.map{$0.name}
-        var common=["轻指"]
-        if apps.contains("microsoftedge") || apps.contains("edge") {preferred.append("Edge")}
-        for (name,local) in [("wechat","微信"),("dingtalk","钉钉"),("lark","飞书"),("feishu","飞书"),
-                             ("wework","企业微信"),("googlechrome","Chrome"),("safari","Safari"),
-                             ("notes","备忘录"),("systemsettings","系统设置"),("textedit","文本编辑")] {
-            if apps.contains(name) {common.append(local)}
+        func forms(_ name:String)->[String] {
+            guard !name.contains("/") else {return []}
+            // Spoken product names often omit a vendor prefix. Give the same
+            // treatment to every name regardless of vendor, script or product.
+            let parts=ApplicationSpelling.parts(name)
+            var forms=[name]
+            if parts.count>1,let last=parts.last,last.count>=3,last.contains(where:{$0.isLetter}) {
+                forms.append(last)
+            }
+            return forms
         }
-        // Keep long, generic system component labels out of the acoustic bias.
-        let shortNames=installed.filter { (2...16).contains($0.count) && !$0.contains(" ") }
-        return Self(personal:preferred,automatic:common+shortNames.sorted())
+        let preferred=personal+aliases.flatMap{forms($0.name)}
+        let common=installed.flatMap(forms).filter{(2...32).contains($0.count)}
+        let automatic=Set(common).sorted()
+        let products=Set(automatic+aliases.flatMap{forms($0.name)})
+        return Self(personal:preferred,automatic:automatic,applications:products.sorted())
     }
 }
 

@@ -44,6 +44,7 @@ struct Confirmation {
     }
     private var lastAppTerm:String?
     private var selectedAlias:AppAlias?
+    private var destinations=DestinationChoices()
     private lazy var wordTable=SpeechPack.location.flatMap{try? HotwordTable(folder:$0)}
     var focusKeyboard:()->Void={}
     var releaseKeyboard:()->Void={}
@@ -173,7 +174,7 @@ struct Confirmation {
     #endif
     func reset() {
         stop(silent:true)
-        dialogue=Dialogue();scroll=nil;lastAppTerm=nil;selectedAlias=nil
+        dialogue=Dialogue();scroll=nil;lastAppTerm=nil;selectedAlias=nil;destinations=DestinationChoices()
         memory.removeAll();reply = "";draft = "";prompt = "";error = false;status = ""
         focus += 1
     }
@@ -466,10 +467,16 @@ struct Confirmation {
     private func resolve(_ command:String) async throws -> Route? {
         if LaunchRequest.hasLaunchVerb(command) {
             if let exact=spokenApplication(command) {return .application(exact)}
+            #if !TRANSPORT_FIXTURES
+            if let match=try await matchLaunch(command,localOnly:true) {return .application(match)}
+            #endif
             status="聚焦搜索应用"
             await device.refreshApplications()
             try Task.checkCancellation()
             if let indexed=spokenApplication(command) {return .application(indexed)}
+            #if !TRANSPORT_FIXTURES
+            if let match=try await matchLaunch(command,localOnly:false) {return .application(match)}
+            #endif
         }
         let route=Route.decide(command,names:device.appNames(),lookup:device.bundleID(for:))
         if case .conversation=route {
@@ -516,18 +523,26 @@ struct Confirmation {
         return try await localRoute(command)
     #endif
     }
+    private func applicationCandidates(_ term:String,localOnly:Bool=false)->[LaunchRequest] {
+        let names=device.appNames()+(localOnly ? []:device.indexedNames())
+        return AppAlias.candidates(term,names:names,browsers:device.browserNames(),
+                                   learned:appAliases,lookup:device.bundleID(for:))
+    }
+    private func matchLaunch(_ command:String,localOnly:Bool) async throws ->LaunchRequest? {
+        guard let term=LaunchRequest.simpleName(command) else {return nil}
+        return try await selectApplication(term,localOnly:localOnly)
+    }
+    private func selectApplication(_ term:String,localOnly:Bool) async throws ->LaunchRequest? {
+        let items=applicationCandidates(term,localOnly:localOnly)
+        guard !items.isEmpty else {return nil}
+        let n=try await pick("打开哪个应用？",items.map{$0.name})
+        let target=items[n]
+        if items.count>1 {selectedAlias=AppAlias(heard:term,name:target.name,bundle:target.bundle)}
+        return target
+    }
     private func localRoute(_ command:String) async throws ->Route {
-        let t=Local.phrase(command)
-        if let verb=["打开一下","打开","切换到","进入","启动","运行"].first(where:t.hasPrefix) {
-            let term=LaunchRequest.simpleName(t) ?? String(t.dropFirst(verb.count)).trim
-            let names=Array(Set(device.appNames()).union(device.indexedNames()))
-            let items=AppAlias.candidates(term,names:names,lookup:device.bundleID(for:))
-            guard !items.isEmpty else {throw Problem("本机和聚焦中均未找到「"+term+"」。")}
-            let n=try await pick("打开哪个应用？",items.map{$0.name})
-            if items.count>1,let heard=LaunchRequest.simpleName(command) {
-                selectedAlias=AppAlias(heard:heard,name:items[n].name,bundle:items[n].bundle)
-            }
-            return .application(items[n])
+        if let term=LaunchRequest.simpleName(command) {
+            throw Problem("本机和聚焦中均未找到「"+term+"」。")
         }
         return .foreground
     }
@@ -695,7 +710,20 @@ struct Confirmation {
             return
         }
         #endif
-        let explicit=spokenApplication(raw)
+        var explicit=spokenApplication(raw)
+        #if !TRANSPORT_FIXTURES
+        if explicit==nil,!dialogue.awaitingBody,DesktopGoal.parse(raw)==nil,
+           let slot=LaunchRequest.compound(raw) {
+            var app=try await selectApplication(slot.name,localOnly:true)
+            if app==nil {
+                await device.refreshApplications()
+                try Task.checkCancellation()
+                app=AppAlias.application(slot.name,aliases:appAliases,lookup:device.bundleID(for:))
+                if app==nil {app=try await selectApplication(slot.name,localOnly:false)}
+            }
+            if let app {explicit=LaunchRequest(name:app.name,bundle:app.bundle,followUp:slot.task)}
+        }
+        #endif
         if !dialogue.awaitingBody,explicit?.followUp.isEmpty != false {
             lastAppTerm=LaunchRequest.simpleName(raw)
         }
@@ -1389,7 +1417,7 @@ private extension Pilot {
             return true
         }
         if !panel.fields.isEmpty {return false}
-        let web=SearchUI.browser(scene.bundle) || scene.bundle==device.bundleID(for:"浏览器")
+        let web=device.isBrowser(scene.bundle) || scene.bundle==device.bundleID(for:"浏览器")
         if let entry=try await choose(panel.buttons,buttons:true) {
             try await click(entry)
         } else if hint.position==nil && device.findReady(scene) {
@@ -1570,7 +1598,7 @@ private extension Pilot {
             completed="已在浏览器中提交「"+query.clipped(56)+"」"
         case .search(let query):
             let window=try front()
-            let web=SearchUI.browser(window.bundle) ||
+            let web=device.isBrowser(window.bundle) ||
                 window.bundle==device.bundleID(for:"浏览器")
             try await search(query,window,web:web)
             completed="已在「"+window.name+"」搜索「"+query.clipped(56)+"」"
@@ -1626,7 +1654,8 @@ private extension Pilot {
         guard device.control,device.valid(scene),let name=ScreenGoal.target(request) else {return false}
         let began=tick()
         let labels=try await locate("",in:scene,ocr:false)
-        var grounded=ScreenGoal.matches(name,in:labels)
+        let offered=ScreenGoal.matches(name,in:labels)
+        var grounded=destinations.preferred(name,bundle:scene.bundle,in:offered)
         trace(.lookup,["method":"screenLabels","count":String(labels.count),"hits":String(grounded.count),"ms":String(millis(began))])
         if grounded.isEmpty,!labels.isEmpty,LocalPlanner.file != nil {
             status="匹配当前窗口"
@@ -1647,6 +1676,10 @@ private extension Pilot {
             let hit=current.count==1 ? current[0]:option
             let a=Action(action:.click,text:hit.label,x:hit.x,y:hit.y)
             _=try await apply(a,scene,command)
+            try Task.checkCancellation()
+            if grounded.count>1 {
+                destinations.remember(name,bundle:scene.bundle,choices:grounded,label:hit.label)
+            }
             let elapsed=millis(start)
             record(Timing(route:"本机 · 窗口",total:elapsed))
             finish("已点击「"+hit.label+"」","本机 · \(elapsed) ms",save:false)
@@ -1925,8 +1958,14 @@ private extension Pilot {
     func setAlias(_ heard:String,to target:String) async ->Bool {
         let name=target.trim
         guard !heard.trim.isEmpty,!name.isEmpty else {return false}
-        if AppAlias.application(name,aliases:[],lookup:device.bundleID(for:))==nil {await device.refreshApplications()}
-        guard let app=AppAlias.application(name,aliases:[],lookup:device.bundleID(for:)) else {return false}
+        func resolveTarget()->LaunchRequest? {
+            if let exact=AppAlias.application(name,aliases:[],lookup:device.bundleID(for:)) {return exact}
+            let items=AppAlias.candidates(name,names:device.appNames()+device.indexedNames(),browsers:device.browserNames(),lookup:device.bundleID(for:))
+            return items.count==1 ? items.first:nil
+        }
+        var resolved=resolveTarget()
+        if resolved==nil {await device.refreshApplications();resolved=resolveTarget()}
+        guard let app=resolved else {return false}
         saveAlias(AppAlias(heard:heard.trim,name:app.name,bundle:app.bundle))
         return true
     }
@@ -1941,11 +1980,16 @@ private extension Pilot {
     }
     private func correctedApplication(_ term:String) async throws ->LaunchRequest {
         if let app=AppAlias.application(term,aliases:[],lookup:device.bundleID(for:)) {return app}
+        let local=applicationCandidates(term,localOnly:true)
+        if !local.isEmpty {
+            let n=try await pick("打开哪个应用？",local.map{$0.name})
+            return local[n]
+        }
         status="聚焦搜索应用"
         await device.refreshApplications()
         try Task.checkCancellation()
         if let app=AppAlias.application(term,aliases:[],lookup:device.bundleID(for:)) {return app}
-        let items=AppAlias.candidates(term,names:device.appNames()+device.indexedNames(),lookup:device.bundleID(for:))
+        let items=applicationCandidates(term)
         guard !items.isEmpty else {throw Problem("没有找到「"+term+"」，可以在设置里修改应用名。")}
         let n=try await pick("打开哪个应用？",items.map{$0.name})
         return items[n]

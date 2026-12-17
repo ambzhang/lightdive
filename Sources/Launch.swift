@@ -8,7 +8,8 @@ struct LaunchRequest {
     let followUp:String
     static let chatNames = ["钉钉","微信","飞书","DingTalk","WeChat","信息","Messages","企业微信","Slack","Telegram","WhatsApp","Lark","WeCom","QQ","Teams","Microsoft Teams","Discord","Signal","Messenger","iMessage","Skype","Mattermost","LINE","钉钉专业版"]
     private static let starts = ["请帮我","麻烦帮我","帮我","请","麻烦","先"]
-    private static let verbs = ["帮忙打开","打开一下","打开","启动","切换到","切到","点击进入","点一下进入","点进入","点进","进入","运行"]
+    static let launchWords=["打开","启动"]
+    private static let verbs = ["帮忙打开","打开一下"] + launchWords + ["切换到","切到","点击进入","点一下进入","点进入","点进","进入","运行"]
     static func simpleName(_ text:String)->String? {
         let line=Local.phrase(text)
         guard let verb=verbs.first(where:line.hasPrefix) else {return nil}
@@ -16,6 +17,25 @@ struct LaunchRequest {
         guard !name.isEmpty,!name.contains(where:{"，,。！？；;\n".contains($0)}),
               !connectors.contains(where:{ $0.count>1 && name.contains($0) }) else {return nil}
         return name
+    }
+    // For an unresolved app in a multi-part request, compare only the
+    // leading name. Never rank words from the subsequent query or message.
+    static func compound(_ text:String)->(name:String,task:String)? {
+        let line=Local.phrase(text)
+        guard let verb=(verbs+["通过","使用","用","在"]).first(where:line.hasPrefix) else {return nil}
+        let rest=String(line.dropFirst(verb.count)).trimmingCharacters(in:breaks)
+        for cut in rest.indices.dropFirst() {
+            let tail=rest[cut...]
+            guard connectors.contains(where:{($0.count>1 || $0=="给") && tail.hasPrefix($0)}) else {continue}
+            var prefix=String(rest[..<cut]).trimmingCharacters(in:breaks)
+            if !verbs.contains(verb),let end=["里面","里","中"].first(where:prefix.hasSuffix) {
+                prefix=String(prefix.dropLast(end.count)).trim
+            }
+            let term=DirectMessage.unquote(prefix)
+            guard !term.isEmpty,!term.contains(where:{"，,。！!；;、".contains($0)}) else {return nil}
+            return (term,String(tail))
+        }
+        return nil
     }
     static func hasLaunchVerb(_ text:String)->Bool {
         var t=text.trim
