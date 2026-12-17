@@ -1,0 +1,81 @@
+# Lightdive · 轻指
+
+[简体中文](README.md) · English · [Apache-2.0](LICENSE)
+
+Control your Mac by voice. Lightdive transcribes speech, finds a window and locates controls on your device. When several buttons match, say “second” or click a numbered option. Say “stop” to interrupt a running task.
+
+**0.4.0 development build** · macOS 14 or later · Intel x86_64 · Swift / AppKit / SwiftUI
+
+## Try a command
+
+| Task | Example |
+| --- | --- |
+| Open an app | Open TextEdit |
+| Find a control | Click Save |
+| Target another app | Click Save in Notes in the background |
+| Scroll a window | Scroll down in Notes in the background |
+| Wait for a visible label | Wait for Ready then click Continue |
+| Choose a result | Option two |
+| Hold and release a key | Hold left arrow for 2 seconds, or say “hold right arrow” and then “release” |
+| Track a shape | Track the red ball for 3 seconds |
+
+Replace example app and button names with ones actually available on your Mac. You can also open the [local practice page](Tests/Workbench.html) and use the labels shown there. Menus, settings and permission descriptions are available in English and Simplified Chinese. Complex messaging commands and some dynamic feedback still use Chinese.
+
+## Build on an Intel Mac
+
+Install Xcode Command Line Tools, Python 3 and Git. The initial dependency setup uses the network. Model weights and precompiled libraries are excluded from this repository.
+
+1. Download and extract [X-ASR](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-x-asr-160ms-streaming-zipformer-transducer-zh-en-punct-int8-2026-06-05.tar.bz2) under `~/Models`, keeping the directory name. It should contain `encoder.int8.onnx`, `decoder.onnx`, `joiner.int8.onnx` and `tokens.txt`.
+2. Download a single-file quantization of [Qwen2.5-1.5B-Instruct GGUF](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF), such as Q4_K_M. Save it as `~/Models/Qwen.gguf` or adjust the environment variable below.
+3. Run these commands. The bootstrap script verifies the SHA-256 hashes of the dependency archives and builds the CPU inference library locally.
+
+```bash
+git clone https://github.com/ambzhang/lightdive.git
+cd lightdive
+python3 Tools/bootstrap.py
+
+export LIGHTCUE_SPEECH_DIR="$HOME/Models/sherpa-onnx-x-asr-160ms-streaming-zipformer-transducer-zh-en-punct-int8-2026-06-05"
+export LIGHTCUE_QWEN_MODEL="$HOME/Models/Qwen.gguf"
+bash build.sh
+open lightdive.app
+```
+
+The build produces an ad hoc signed app for local use. Right-click the waveform to open Settings. Microphone access enables dictation, Accessibility allows interaction with other apps, and Screen Recording lets Lightdive read the target window. macOS may request permissions again after a rebuild.
+
+| Shortcut | Action |
+| --- | --- |
+| Control + Option + Space | Show or hide the overlay |
+| Control + Option + M | Start or pause listening |
+| Control + Option + . | Stop the task |
+| Esc twice | Stop the task and pause listening |
+
+## Background mouse
+
+An app-specific click can use a window that is already open in the background. An explicit “open” command still brings the app forward. If several windows or controls match, choose a number. Lightdive checks the selected window again before dispatch. An explicit background request reports a missing window if the app has none available.
+
+Lightdive first tries the Accessibility action `AXPress`. For custom controls it can use Vision OCR, plus/minus shape detection or color matching and send mouse events directly to the target process. Feedback distinguishes a button response, a visual change and an unverified event. A changed image alone cannot confirm message delivery.
+
+A two-process test on macOS 14 clicked a specific point in a covered panel without moving the pointer or switching foreground apps. Targeted clicks use Apple's undocumented `CGEventSetWindowLocation` interface. Behavior can vary across OS versions and apps. Background scrolling is experimental. An app may activate itself or ignore an event. Ball tracking and sustained key presses are independent primitives. Autonomous gameplay is still out of scope for this build.
+
+## Privacy and real actions
+
+Speech, OCR and intent processing run locally. Cloud transcription clients are excluded from the regular build. Web searches, messages and other actions can still use the target app’s network connection. Speech recognition can make mistakes. Commands may send messages or delete content immediately. Stopping a task does not undo completed actions.
+
+Local logs in `~/Library/Logs/LightCue/` contain step metadata, app identifiers, match counts and timings. Keep personal logs, account details and chat screenshots out of public issues.
+
+## Tests and source
+
+```bash
+bash check-local.sh
+.build/local-tests --automation
+.build/local-tests --background-practice
+bash Tests/voice-replay.sh
+bash test.sh
+```
+
+The background fixture briefly shows two blank panels. Its child process sends one click to the parent fixture. Speech replay uses the macOS Tingting voice. The final command builds compatibility tests separately and runs a loopback mock server.
+
+- [Speech input](Sources/OfflineSpeech.swift) · [Task runner](Sources/Pilot.swift) · [English commands](Sources/CommandsEN.swift)
+- [Background mouse](Sources/WindowMouse.swift) · [Visual tracking](Sources/LiveTargets.swift) · [Regression tests](Tests/AutomationChecks.swift)
+
+Lightdive is licensed under [Apache-2.0](LICENSE). Retain applicable copyright and license notices and identify modified files when redistributing. See [third-party components](THIRD_PARTY.md) and [NOTICE](NOTICE) for separate licenses.

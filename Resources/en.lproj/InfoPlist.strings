@@ -1,0 +1,3 @@
+"CFBundleDisplayName" = "Lightdive";
+"NSMicrophoneUsageDescription" = "Lightdive listens for offline voice commands. Click the waveform to pause.";
+"NSScreenCaptureUsageDescription" = "Lightdive reads the target window to find controls and check results.";

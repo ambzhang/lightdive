@@ -1,0 +1,7 @@
+Lightdive (轻指)
+Copyright 2026 ambzhang
+
+Lightdive source code is distributed under the Apache License, Version 2.0.
+The sherpa-onnx C header is copyright 2023 Xiaomi Corporation.
+Third-party components retain their own copyright and license notices.
+See THIRD_PARTY.md and the individual license files under Vendor/.

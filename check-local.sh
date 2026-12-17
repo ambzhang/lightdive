@@ -1,0 +1,10 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+source_files=()
+for f in Sources/*.swift; do
+    if [[ "$f" != "Sources/App.swift" ]]; then source_files+=("$f"); fi
+done
+source Tools/speech-flags.sh
+bash Tools/compiler.sh "${speech_flags[@]}" -Xlinker -rpath -Xlinker @executable_path/../Vendor/Sherpa -D LOCAL_TESTS -parse-as-library -whole-module-optimization -O "${source_files[@]}" Tests/OCR.swift Tests/LocalTests.swift Tests/SymbolChecks.swift Tests/AutomationChecks.swift Tests/IntentChecks.swift Tests/GlobalChecks.swift Tests/GoalChecks.swift Tests/Scenario.swift Tests/WindowHit.swift Tests/MessageChecks.swift Tests/VoiceReplay.swift Tests/RefactorChecks.swift Tests/Speed.swift -o .build/local-tests
+if [[ "$*" != "--build" ]]; then .build/local-tests "$@"; fi

@@ -1,0 +1,126 @@
+import SwiftUI
+import AppKit
+
+extension ImageCodec {
+    static func sample(edge:Int=256) throws -> Data {
+        guard let g = CGContext(data:nil,width:edge,height:edge,bitsPerComponent:8,bytesPerRow:0,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.noneSkipLast.rawValue) else {throw Problem("测试画布不可用")}
+        g.setFillColor(red:0.96,green:0.96,blue:0.96,alpha:1)
+        g.fill(CGRect(x:0,y:0,width:edge,height:edge))
+        g.setFillColor(red:1,green:0,blue:0,alpha:1)
+        g.fillEllipse(in:CGRect(x:edge/4,y:edge/4,width:edge/2,height:edge/2))
+        guard let img = g.makeImage() else {throw Problem("测试图生成失败")}
+        return try jpeg(img,quality:0.76)
+    }
+}
+struct SettingsPane:View {
+    @ObservedObject var session:Pilot
+    let close:()->Void
+    @AppStorage("readAloud") private var read=false
+    @State private var screen=Access.screen
+    @State private var ax=Access.control
+    @State private var voice=Voice.mic
+    @State private var shortcuts=false
+    @State private var history=false
+    private var ready:Bool {screen && ax && voice}
+    private func refresh(){
+        screen=Access.screen;ax=Access.control;voice=Voice.mic
+        session.reportPermissions(ax:ax,screen:screen,mic:voice)
+    }
+    private func permission(_ icon:String,_ name:String,_ detail:String,_ enabled:Bool,_ open:@escaping ()->Void)->some View {
+        HStack(spacing:12) {
+            Image(systemName:icon).font(.system(size:15)).foregroundStyle(Palette.lilac).frame(width:22)
+            Text(NSLocalizedString(name,comment:"")).fontWeight(.medium)
+            Text(NSLocalizedString(detail,comment:"")).font(.system(size:12)).foregroundStyle(Palette.low)
+            Spacer()
+            if enabled {
+                Label("已允许",systemImage:"checkmark.circle.fill").font(.system(size:12)).foregroundStyle(Palette.mint)
+            } else {
+                Button("前往授权",action:open).buttonStyle(Chip(fill:Palette.lilac.opacity(0.17),ink:Palette.lilac))
+            }
+        }.frame(height:34)
+    }
+    var body:some View {
+        VStack(alignment:.leading,spacing:0) {
+            HStack(spacing:12){
+                Logo(size:37)
+                VStack(alignment:.leading,spacing:3){
+                    Text("轻指").font(.system(size:18,weight:.semibold))
+                    Text("本机离线运行").font(.system(size:12)).foregroundStyle(Palette.low)
+                }
+                Spacer()
+                Button("返回悬浮窗",action:close).buttonStyle(Chip())
+            }.padding(.horizontal,24).padding(.vertical,18)
+            Divider()
+            ScrollView {
+                VStack(alignment:.leading,spacing:15){
+                    HStack{
+                        Text("系统权限").font(.headline)
+                        Spacer()
+                        Text(NSLocalizedString(ready ? "权限已就绪":"授权后自动更新",comment:"")).font(.system(size:12))
+                            .foregroundStyle(ready ? Palette.mint:Palette.low)
+                    }
+                    VStack(spacing:7) {
+                        permission("mic","麦克风","听取语音指令",voice){Access.pane("Microphone")}
+                        Divider()
+                        permission("cursorarrow.click","辅助功能","操作窗口和控件",ax){Access.requestAX()}
+                        Divider()
+                        permission("macwindow","屏幕录制","识别窗口内容",screen){Access.requestScreen()}
+                    }.padding(.horizontal,14).padding(.vertical,10).background(Palette.layer,in:RoundedRectangle(cornerRadius:13))
+                    if SpeechPack.location==nil {Label("离线语音包缺失",systemImage:"waveform").foregroundStyle(Palette.stop)}
+                    Toggle("朗读操作结果",isOn:$read).toggleStyle(.switch).controlSize(.small).tint(Palette.mint)
+                    Divider()
+                    DisclosureGroup("快捷键",isExpanded:$shortcuts) {
+                        VStack(alignment:.leading,spacing:12){
+                            Picker("唤起或收起",selection:Binding(get:{session.summon},set:{n in
+                                UserDefaults.standard.set(n,forKey:"summon")
+                                session.summon=n;session.refreshKeys()
+                            })) {
+                                ForEach(Hotkeys.options.indices,id:\.self){n in Text(Hotkeys.options[n]).tag(n)}
+                            }.fixedSize()
+                            Text("⌃⌥ M   聆听或暂停       ⌃⌥ .   停止任务").foregroundStyle(Palette.low)
+                            if !session.shortcutOK {Text("快捷键被占用，可从菜单栏操作。").foregroundStyle(Palette.stop)}
+                        }.frame(maxWidth:.infinity,alignment:.leading).padding(.top,12)
+                    }
+                    if history {recent}
+                    else {
+                        Button("最近操作",systemImage:"clock"){history=true}.buttonStyle(.plain).foregroundStyle(Palette.low)
+                    }
+                }.padding(.horizontal,24).padding(.vertical,18)
+            }
+            Divider()
+            HStack {
+                Text("连按两次 Esc 暂停聆听")
+                Spacer()
+                Text("说「停止」中断任务")
+            }.font(.system(size:12)).foregroundStyle(Palette.low).padding(.horizontal,24).padding(.vertical,13)
+        }
+        .frame(width:484,height:478).foregroundStyle(.white).background(Palette.ink).preferredColorScheme(.dark)
+        .onAppear {history=session.settingsTab==3;refresh()}
+        .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)){ _ in refresh() }
+        .task {
+            while !Task.isCancelled {
+                refresh()
+                try? await Task.sleep(for:.milliseconds(900))
+            }
+        }
+    }
+    private var recent:some View {
+        VStack(alignment:.leading,spacing:10) {
+            HStack{
+                Text("最近操作").font(.headline)
+                Spacer()
+                Button("收起"){history=false}.buttonStyle(.plain).foregroundStyle(Palette.lilac)
+            }
+            if session.history.isEmpty {Text("暂无操作记录").foregroundStyle(Palette.low)}
+            ForEach(session.history){item in
+                HStack(alignment:.firstTextBaseline) {
+                    Text(item.date.formatted(.dateTime.month(.twoDigits).day(.twoDigits).hour().minute().second())).foregroundStyle(Palette.low)
+                    Text(item.route).fixedSize(horizontal:false,vertical:true)
+                    Spacer(minLength:6)
+                    Text("\(item.total) ms").monospacedDigit().foregroundStyle(Palette.low)
+                }
+            }
+            Divider()
+        }
+    }
+}
