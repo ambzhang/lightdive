@@ -79,31 +79,10 @@ extension Pilot {
 struct SoundBars:View {
     @ObservedObject var meter:Meter
     let live:Bool
-    let busy:Bool
-    let warming:Bool
     var body:some View {
-        TimelineView(.animation(minimumInterval:1.0/24,paused:!live && !busy && !warming)){timeline in
-            let time=timeline.date.timeIntervalSinceReferenceDate
-            Canvas { ctx,size in
-                let values=meter.samples
-                for i in values.indices {
-                    let relative=Double(i)-12
-                    let taper=0.38+0.62*cos(relative*0.119)
-                    let swell=(1+sin(time*5.2-Double(i)*0.48))*0.5
-                    let value=values[i]
-                    let h:Double
-                    if busy && live {h=2.8+(4*swell+10.5*value)*taper}
-                    else if busy {h=3+10*swell*taper}
-                    else if live {h=2.4+(2.6*swell+12.5*value)*taper}
-                    else if warming {h=2.2+2.2*swell}
-                    else {h=2}
-                    let color=busy ? Palette.lilac : (live ? Palette.mint : Palette.low)
-                    let alpha=live || busy ? 0.44+0.54*taper : (warming ? 0.65 : 0.42)
-                    let rect=CGRect(x:size.width/2+relative*4.15-1.05,y:(size.height-h)/2,width:2.1,height:h)
-                    ctx.fill(Path(roundedRect:rect,cornerRadius:1.05),with:.color(color.opacity(alpha)))
-                }
-            }
-        }.frame(width:126,height:24)
+        TimelineView(.animation(minimumInterval:1.0/30,paused:!live)) { timeline in
+            Waveform(live:live,samples:meter.samples,time:timeline.date.timeIntervalSinceReferenceDate)
+        }
     }
 }
 // Let AppKit move the background while SwiftUI keeps control of editable or selectable content.
@@ -134,9 +113,7 @@ struct HUD:View {
     var body:some View {
         VStack(spacing:6) {
             Button(action:session.pressWave) {
-                SoundBars(meter:session.meter,live:session.micLive,busy:session.busy,warming:session.listening && !session.micLive)
-                    .background(Palette.ink.opacity(0.55),in:Capsule())
-                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.14)))
+                SoundBars(meter:session.meter,live:session.listening && session.micLive)
                     .contentShape(Capsule())
             }.buttonStyle(.plain).accessibilityLabel(actionLabel).help(actionLabel+NSLocalizedString(" · 按住拖动 · 右键打开菜单",comment:""))
                 .contextMenu {contextMenu}

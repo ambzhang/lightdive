@@ -85,7 +85,8 @@ final class CommandPanel:NSPanel {
         let win = CommandPanel(contentRect:NSRect(x:0,y:0,width:pilot.panelWidth,height:pilot.height),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
         hud=win
         win.isFloatingPanel=true;win.level = .floating
-        win.isOpaque=false;win.backgroundColor = .clear;win.hasShadow=true;win.hidesOnDeactivate=false;win.isMovableByWindowBackground=false
+        // A system shadow on a transparent panel can retain the previous waveform silhouette.
+        win.isOpaque=false;win.backgroundColor = .clear;win.hasShadow=false;win.hidesOnDeactivate=false;win.isMovableByWindowBackground=false
         win.collectionBehavior = [.canJoinAllSpaces,.fullScreenAuxiliary,.ignoresCycle]
         win.isReleasedWhenClosed=false;win.becomesKeyOnlyIfNeeded=false
         win.cancel = {[weak self] in guard let self,!self.pilot.listening else {return};if self.pilot.idle {self.pilot.dismiss()} else {self.stop()}}
@@ -163,7 +164,6 @@ final class CommandPanel:NSPanel {
               let visible=(hud.screen ?? NSScreen.main)?.visibleFrame else {return}
         let anchor=userAnchor ?? CGPoint(x:rect.midX,y:rect.maxY)
         hud.setFrame(HUDMotion.frame(anchor:anchor,size:CGSize(width:width,height:h),visible:visible),display:true)
-        hud.invalidateShadow()
     }
     private func present(key:Bool) {
         guard settings == nil else {settings?.makeKeyAndOrderFront(nil);return}

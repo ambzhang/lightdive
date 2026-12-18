@@ -1,6 +1,11 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
+if [[ "${1:-}" == "--waveform" ]]; then
+    bash Tools/compiler.sh -parse-as-library Sources/Waveform.swift Tests/WaveformChecks.swift -o .build/waveform-tests
+    shift
+    exec .build/waveform-tests "$@"
+fi
 source_files=()
 for f in Sources/*.swift; do
     if [[ "$f" != "Sources/App.swift" ]]; then source_files+=("$f"); fi
