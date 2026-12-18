@@ -14,6 +14,10 @@ struct PixelFrame {
                 kCGImageSourceCreateThumbnailFromImageAlways:true,
                 kCGImageSourceThumbnailMaxPixelSize:edge
               ] as CFDictionary) else {return nil}
+        self.init(image)
+    }
+
+    init?(_ image:CGImage) {
         let w=image.width,h=image.height
         var bytes=[UInt8](repeating:0,count:w*h*4)
         let ok=bytes.withUnsafeMutableBytes { buffer -> Bool in

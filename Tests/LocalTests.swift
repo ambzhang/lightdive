@@ -39,7 +39,9 @@ func expect(_ truth:Bool,_ label:String) throws {
             }
             if args.first=="--goals" {try await goalChecks();return}
             if args.first=="--global" {try await globalChecks();return}
-            if args.first=="--ocr" {try OCRCheck.main();try await OCRCheck.learnTitles();return}
+            if args.first=="--ocr" {try OCRCheck.main();try await OCRCheck.learnTitles();try await liveOCRChecks();return}
+            if args.first=="--duplex-replay" {try await replayDuplex(Array(args.dropFirst()));return}
+            if args.first=="--live" {try await liveChecks();print("PASS",checks);return}
             if args.first=="--speed" {try await speedTrial();return}
             if args.first=="--replay" {try await Replay.run(Array(args.dropFirst()));return}
             try quickChecks()
@@ -47,6 +49,7 @@ func expect(_ truth:Bool,_ label:String) throws {
             try hitChecks()
             try await chatReplay("",phrases:["打开微信","给第一个对话发消息","你好"])
             try await localChecks()
+            try await liveChecks()
             try await transitions()
             try await globalChecks()
             try await intentChecks()

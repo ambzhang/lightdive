@@ -2,6 +2,7 @@ import Foundation
 import CoreGraphics
 
 @MainActor final class FakeVoice:SpeechInput {
+    var suppliesEndpoint=false
     var starts=0
     var speaking=false
     var level:((Double)->Void)?
@@ -14,6 +15,7 @@ import CoreGraphics
     func say(_ text:String){}
 }
 @MainActor final class FakeDevice:Device {
+    var feed:WindowFeed?
     var backgroundWindows=[Scene]()
     var deliveredTo=[CGWindowID?]()
     var keyTransitions=[Bool]()

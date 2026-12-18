@@ -250,6 +250,17 @@ enum ChatAX {
         }
         guard let root=matchingWindow() else {return nil}
         let frame=scene.frame
+        // A custom search overlay can expose its focused field before it
+        // joins the window's children. Verify ownership and metadata on every
+        // read, including the final pre-input check.
+        if searchOnly,let field=SearchUI.focused(scene),
+           let owner=Controls.elt(field,kAXWindowAttribute),CFEqual(owner,root),
+           let rect=WeChatAX.bounds(field),let value=Controls.attr(field,kAXValueAttribute) as? String,
+           (Controls.attr(field,kAXEnabledAttribute) as? Bool) != false,
+           (Controls.attr(field,kAXFocusedAttribute) as? Bool)==true {
+            let node=ChatLayout.Node(role:"AXTextField",rect:rect,value:value,hints:"AXSearchField",focused:true,element:field)
+            return ChatLayout(frame:frame,nodes:[node])
+        }
         let attrs=[kAXRoleAttribute,kAXSubroleAttribute,kAXIdentifierAttribute,kAXTitleAttribute,
                    kAXDescriptionAttribute,kAXPlaceholderValueAttribute,kAXHelpAttribute,kAXValueAttribute,
                    kAXPositionAttribute,kAXSizeAttribute,kAXFocusedAttribute,kAXSelectedAttribute,

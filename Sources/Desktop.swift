@@ -396,7 +396,8 @@ actor Capture {
         return current
     }
     func warmup() async { if Access.screen { _ = try? await content() } }
-    func grab(_ s:Scene,maxEdge:Int) async throws -> Data {
+    func source(_ s:Scene,maxEdge:Int) async throws -> (SCContentFilter,SCStreamConfiguration) {
+        try Task.checkCancellation()
         guard Access.screen else {throw Problem("请在设置中允许屏幕录制，授权后重新启动轻指。")}
         var c = try await content()
         if let id = s.id, !c.windows.contains(where:{$0.windowID==id && $0.frame == s.frame}) {
@@ -416,6 +417,10 @@ actor Capture {
         cfg.captureResolution = .nominal
         cfg.pixelFormat = kCVPixelFormatType_32BGRA
         try Task.checkCancellation()
+        return (filter,cfg)
+    }
+    func grab(_ s:Scene,maxEdge:Int) async throws -> Data {
+        let (filter,cfg)=try await source(s,maxEdge:maxEdge)
         let image = try await SCScreenshotManager.captureImage(contentFilter:filter,configuration:cfg)
         try Task.checkCancellation()
         return try ImageCodec.jpeg(image,quality:0.73)

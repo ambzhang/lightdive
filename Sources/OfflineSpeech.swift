@@ -26,6 +26,27 @@ enum SpeechPack {
     }
 }
 
+/// Count quiet input in 10 ms windows at 16 kHz. This is only evidence of
+/// elapsed silence. It cannot commit an utterance without a decoder endpoint.
+struct QuietTail {
+    private var energy:Float=0
+    private var count=0,quiet=0
+    private var heard=false
+    var seconds:Double {heard ? Double(quiet)/100:0}
+    mutating func accept(_ samples:[Float]) {
+        for sample in samples {
+            energy+=sample*sample
+            count+=1
+            if count==160 {
+                // -50 dBFS. If the room is louder, normal decoder pacing applies.
+                if energy < 0.0016 {quiet=min(400,quiet+1)}
+                else {heard=true;quiet=0}
+                energy=0;count=0
+            }
+        }
+    }
+}
+
 /// X-ASR reports one endpoint observation per 160 ms acoustic chunk.
 /// Let the decoder keep the same stream across a short hesitation. Timings
 /// depend on audio progression, not CPU speed or UI scheduling.
@@ -42,10 +63,13 @@ struct EndpointPacing {
         let minimum=SpeechBoundary.key(text).count==1 ? 3:0
         return max(minimum,Int(((duration-0.4)/0.16).rounded()))
     }
-    mutating func finish(_ text:String,endpoint:Bool,seconds:Double)->Bool {
+    mutating func finish(_ text:String,endpoint:Bool,seconds:Double,quiet:Double=0)->Bool {
         if !endpoint {frames=0;lastText="";return false}
         if text != lastText {lastText=text;frames=0}
-        if frames<Self.extraFrames(text,seconds:seconds) {frames+=1;return false}
+        // The transducer has lookahead. Avoid counting the same quiet audio
+        // again once a stable, multi-character transcript has reached an endpoint.
+        let elapsed=frames>0 && Self.range.contains(seconds) && quiet>=seconds && SpeechBoundary.key(text).count>1
+        if !elapsed && frames<Self.extraFrames(text,seconds:seconds) {frames+=1;return false}
         frames=0
         return true
     }
@@ -58,6 +82,7 @@ final class LocalDecoder {
     private var stream:OpaquePointer
     private var partial=""
     private var pacing=EndpointPacing()
+    private var tail=QuietTail()
     private let table:HotwordTable?
     private let beam:Bool
     private var words:SpeechWords
@@ -117,7 +142,7 @@ final class LocalDecoder {
         let graph=beam ? table?.graph(next) ?? "":""
         guard let (fresh,active)=Self.makeStream(recognizer,graph) else {throw Problem("无法建立本地语音流。")}
         SherpaOnnxDestroyOnlineStream(stream)
-        stream=fresh;partial="";pacing=EndpointPacing();enhanced=active;words=next;queued=nil
+        stream=fresh;partial="";pacing=EndpointPacing();tail=QuietTail();enhanced=active;words=next;queued=nil
     }
     func update(_ next:SpeechWords) {
         guard next != words else {queued=nil;return}
@@ -127,6 +152,10 @@ final class LocalDecoder {
     }
     func push(_ pcm:Data,seconds:Double=EndpointPacing.defaultSeconds)->[Transcript] {
         let samples=pcm.withUnsafeBytes{$0.bindMemory(to:Int16.self).map{Float($0)/32768}}
+        tail.accept(samples)
+        // Long offline batches could contain another utterance beyond the
+        // current decoded frame. Only use measured silence for live-sized chunks.
+        let quiet=samples.count<=3200 ? tail.seconds:0
         SherpaOnnxOnlineStreamAcceptWaveform(stream,16000,samples,Int32(samples.count))
         var updates=[Transcript]()
         var ended=false
@@ -141,10 +170,10 @@ final class LocalDecoder {
                     }
                 }
             }
-            if pacing.finish(partial,endpoint:SherpaOnnxOnlineStreamIsEndpoint(recognizer,stream) != 0,seconds:seconds) {
+            if pacing.finish(partial,endpoint:SherpaOnnxOnlineStreamIsEndpoint(recognizer,stream) != 0,seconds:seconds,quiet:quiet) {
                 if !partial.isEmpty {updates.append(Transcript(text:partial,final:true))}
                 SherpaOnnxOnlineStreamReset(recognizer,stream)
-                partial="";ended=true
+                partial="";tail=QuietTail();ended=true
             }
         }
         if ended,let next=queued,partial.isEmpty {try? newSession(words:next)}
@@ -171,6 +200,7 @@ actor DecoderPool {
 }
 
 @MainActor final class OfflineSpeech:SpeechInput {
+    let suppliesEndpoint=true
     let vocabulary=SpeechWordSource()
     private let speaker=Voice()
     private var engine:AVAudioEngine?

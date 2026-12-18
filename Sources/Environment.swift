@@ -1,7 +1,8 @@
 import AppKit
 
 /// All device-sensitive operations cross one boundary. Tests supply an isolated implementation.
-@MainActor protocol Device {
+@MainActor protocol Device:AnyObject {
+    var feed:WindowFeed? {get}
     func windows(_ bundle:String)->[Scene]
     func background(_ action:Action,in scene:Scene) async throws ->String
     func key(_ key:KeyStroke,down:Bool,in scene:Scene)throws
@@ -44,6 +45,20 @@ import AppKit
     func clear()
 }
 extension Device {
+    var feed:WindowFeed? {nil}
+    func watch(_ scene:Scene,_ purpose:WindowFeed.Purpose) {
+        guard let feed,screen else {return}
+        feed.start(scene,purpose) { [weak self] in self?.valid(scene)==true }
+    }
+    func waitForView(_ scene:Scene,_ milliseconds:Int) async throws {
+        try Task.checkCancellation()
+        if let feed {try await feed.waitForUpdate(in:scene,upTo:milliseconds)}
+        else {try await Task.sleep(for:.milliseconds(milliseconds))}
+    }
+    func scan(_ image:Data,in scene:Scene) async throws->Reader.Scan {
+        if let feed {return try await feed.text.read(image,scene:scene)}
+        return try await Task.detached(priority:.userInitiated){try Reader.scan(image)}.value
+    }
     func indexedNames()->[String] {[]}
     func browserNames()->[String] {[]}
     func isBrowser(_ id:String)->Bool {browserNames().contains{bundleID(for:$0)==id}}
@@ -91,8 +106,9 @@ extension Device {
     }
     func searchLabels(in scene:Scene) async ->[LocalOption] {
         guard valid(scene),let image=try? await grab(scene,maxEdge:1600) else {return []}
+        guard let scan=try? await scan(image,in:scene),valid(scene) else {return []}
         return await Task.detached(priority:.userInitiated) {
-            let labels=(try? Reader.searchLabels(image)) ?? []
+            let labels=Reader.searchLabels(scan)
             return labels.filter{SearchUI.hit($0,in:scene)}
         }.value
     }
@@ -114,17 +130,19 @@ extension Device {
         // Capture the whole target window while AX enumerates its controls.
         // A screen read is scoped to this window, even on multi-display setups.
         let job=Task.detached(priority:.userInitiated){ChatAX.surface(probe,scene)}
+        let initial=feed?.text.reused ?? 0
         let image=screen ? try? await grab(scene,maxEdge:2200) : nil
+        // Start recognition as soon as pixels arrive, even if AX is still
+        // traversing the sidebar. Only merge results for the same live window.
+        var labels=[ChatVision.Line]()
+        if let image,!Task.isCancelled,valid(scene),let scan=try? await scan(image,in:scene) {
+            labels=ChatVision.project(scan.observations,onto:scene.frame)
+        }
         let native=await withTaskCancellationHandler(operation:{await job.value},onCancel:{job.cancel()})
         guard valid(scene),!Task.isCancelled else {return []}
-        let detect=Task.detached(priority:.userInitiated) { () -> [ChatVision.Line] in
-            guard let image else {return []}
-            return (try? ChatVision.lines(image,scene,sidebarOnly:false)) ?? []
-        }
-        let labels=await withTaskCancellationHandler(operation:{await detect.value},onCancel:{detect.cancel()})
-        guard valid(scene),!Task.isCancelled else {return []}
         chatRead=["axRows":String(native?.rows.count ?? 0),"ocrLines":String(labels.count),
-                  "capture":image==nil ? "unavailable":"fullWindow"]
+                  "capture":image==nil ? "unavailable":"fullWindow",
+                  "ocrReuse":String((feed?.text.reused ?? 0)>initial)]
         return ChatVision.windowPeople(labels,frame:scene.frame,known:native,flow:flow)
     }
     func hasDialog(_ scene:Scene)->Bool {Controls.modal(scene)}
@@ -190,6 +208,7 @@ extension Device {
         guard NSWorkspace.shared.open(page.url) else {throw Problem("未能打开系统设置中的「"+page.title+"」。")}
     }
     private let capture=Capture()
+    private(set) lazy var feed:WindowFeed?=WindowFeed(capture)
     private let ink=Ink()
     var screen:Bool {Access.screen}
     var control:Bool {Access.control}

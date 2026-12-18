@@ -52,10 +52,15 @@ struct SpeechBoundary {
 }
 
 @MainActor protocol SpeechInput:AnyObject {
+    var suppliesEndpoint:Bool {get}
     var speaking:Bool {get}
     func listen(locale:String, onLevel:@escaping (Double)->Void, onText:@escaping (String)->Void, finish:@escaping (String?)->Void) async throws
     func stop()
     func say(_ text:String)
+}
+
+extension SpeechInput {
+    var suppliesEndpoint:Bool {false}
 }
 
 @MainActor final class Voice {

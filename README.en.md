@@ -4,7 +4,7 @@
 
 Control your Mac by voice. Lightdive transcribes speech, finds a window and locates controls on your device. When several buttons match, say “second” or click a numbered option. Say “stop” to interrupt a running task.
 
-**0.4.4 development build** · macOS 14 or later · Intel x86_64 · Swift / AppKit / SwiftUI
+**0.5.0 development build** · macOS 14 or later · Intel x86_64 · Swift / AppKit / SwiftUI
 
 ![Lightdive walkthrough showing a spoken command, numbered choices, the click result and the double-Esc shortcut](docs/guide-en.gif)
 
@@ -32,9 +32,17 @@ The animation shows the actual Lightdive overlay with simulated input. The pract
 
 Replace example app and button names with ones actually available on your Mac. Menus, settings and permission descriptions are available in English and Simplified Chinese. Complex messaging commands and some dynamic feedback still use Chinese.
 
+## Listening and acting in parallel
+
+Try “打开备忘录，然后向下滚动” (“Open Notes, then scroll down”). Once the first clause names an application and stays stable for about 230 ms after the connector, Lightdive can open it while you continue speaking. It prepares the target window for the next step. Clicking, typing and sending still use the complete instruction. A correction or stop can cancel pending work. An app already opened may stay in front.
+
+ScreenCaptureKit streams the target window during relevant commands. Vision can start reading text while you speak. Only the newest waiting frame is kept. A fresh capture must match the window identity, geometry and image bytes to reuse an OCR result. Screen updates can trigger an earlier check, but the final control state or receipt still determines success. Streams end on completion, cancellation or a window change. Idle listening alone does not start screen capture.
+
+Motion tracking requests up to 30 frames per second. OCR runs on demand. Performance depends on hardware, screen updates and app response times. Single-frame capture remains available when streaming fails. With Screen Recording permission, run `lightdive.app/Contents/MacOS/lightdive --check-window-stream` to test only the app’s own animated label.
+
 ## Pauses and hotwords
 
-Lightdive waits for about **1.5 seconds** of silence before acting. Pause briefly between “Open” and “TextEdit” and the timer starts over when you resume. Wait until the command is submitted before giving a separate instruction. Adjust **Pause before acting** in Settings from 0.6 to 3 seconds. Timing depends on detected silence. At the fastest setting, a single character gets about 0.3 seconds of extra time to avoid splitting a word. A standalone “stop” skips the extra wait.
+Lightdive uses about **1.5 seconds** of silence to mark the end of an utterance. Pause briefly between “Open” and “TextEdit” and the timer starts over when you resume. Wait until the command is submitted before giving a separate instruction. Adjust **Pause before acting** in Settings from 0.6 to 3 seconds. After the decoder confirms an endpoint, Lightdive credits silence already observed in the microphone stream. In a noisy room it uses decoder timing. At the fastest setting, a single character gets about 0.3 seconds of extra time to avoid splitting a word. A standalone “stop” skips the extra wait.
 
 **Learn contact and group names automatically** is on by default. During a screen read, control lookup or recipient selection, Lightdive reuses OCR and Accessibility results to learn conversation list titles, verified thread titles and explicitly identified contact or group search results. It skips message previews, bodies and drafts. Learning needs no scheduled screen captures or separate vocabulary download.
 
@@ -98,6 +106,9 @@ Local logs in `~/Library/Logs/LightCue/` contain step metadata, app identifiers,
 
 ```bash
 bash check-local.sh
+.build/local-tests --live
+.build/local-tests --ocr
+.build/local-tests --speed
 .build/local-tests --automation
 .build/local-tests --background-practice
 bash Tests/voice-replay.sh

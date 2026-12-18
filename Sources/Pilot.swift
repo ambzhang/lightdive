@@ -23,6 +23,9 @@ struct Confirmation {
     private var held=[CGKeyCode:(KeyStroke,Scene)]()
     private var keyWatcher:Task<Void,Never>?
     private var previewJob:Task<Void,Never>?
+    private var lead:VoiceLead?
+    private var leadWork:Task<Bool,Never>?
+    private var opening=false
     private var visualRoutes=[String]()
     private var lastVision:(pid:pid_t,id:CGWindowID?,name:String,frame:Data,hits:[LocalOption],time:Double)?
     private var dialogue=Dialogue()
@@ -182,7 +185,7 @@ struct Confirmation {
     }
     private func cancelExecution() {
         releaseKeys()
-        previewJob?.cancel();lastVision=nil
+        cancelPreparation();lastVision=nil
         if busy {trace(.cancelled,["dispatched":String(dispatched)])}
         current=UUID();followUp=nil;moreSteps=false;lastAppTerm=nil;selectedAlias=nil
         work?.cancel();work=nil
@@ -264,7 +267,11 @@ struct Confirmation {
                     self.meter.update(strength)
                 },onText:{[weak self] text in
                     guard let self,self.speechToken==token else {return}
-                    if SpeechBoundary.key(text).isEmpty {self.draft="";return}
+                    if SpeechBoundary.key(text).isEmpty {
+                        self.draft=""
+                        if !self.busy {self.cancelPreparation()}
+                        return
+                    }
                     if self.draft != text {
                         if !self.busy {self.clearTask?.cancel();self.clearResult(keepReplyContext:true)}
                         self.draft=text
@@ -278,7 +285,7 @@ struct Confirmation {
                         self.cancelExecution()
                         self.clearResult()
                     }
-                    if !(self.voice is OfflineSpeech),self.boundary.revise(text,at:tick()) {self.scheduleEnd(token)}
+                    if !self.voice.suppliesEndpoint,self.boundary.revise(text,at:tick()) {self.scheduleEnd(token)}
                 },finish:{[weak self] message in
                     guard let self,self.speechToken==token else {return}
                     self.endVoice(message)
@@ -303,6 +310,7 @@ struct Confirmation {
         }
     }
     private func stopInput() {
+        if !busy {cancelPreparation()}
         speechToken=UUID();endTask?.cancel();endTask=nil
         listening=false;micLive=false;meter.reset();voice.stop()
     }
@@ -318,7 +326,7 @@ struct Confirmation {
             else {status="听写已暂停";error=true;reply=message}
             return
         }
-        if command.isEmpty {resume(after:180);return}
+        if command.isEmpty {if !busy {cancelPreparation()};resume(after:180);return}
         // Re-arm immediately, including while waiting for a window or voice selection.
         listen()
         if SpeechBoundary.isStop(command) {
@@ -367,6 +375,11 @@ struct Confirmation {
     }
     private func execute(_ command:String,source:String="keyboard") {
         let token = UUID()
+        previewJob?.cancel();previewJob=nil
+        let first=source=="voice" && opening && lead != nil && lead==openingClause(command)
+        let prepared=first ? leadWork:nil
+        if !first {leadWork?.cancel()}
+        leadWork=nil;lead=nil;opening=false
         clearTask?.cancel()
         let parent=(dialogue.awaitingBody || followUp != nil) ? current.uuidString:""
         current=token
@@ -378,6 +391,11 @@ struct Confirmation {
         prompt=command;reply="";busy=true;status="准备中";error=false;device.clear()
         work=Task {
             do {
+                if let prepared {
+                    let ready=await withTaskCancellationHandler(operation:{await prepared.value},onCancel:{prepared.cancel()})
+                    try Task.checkCancellation()
+                    trace(.activate,["early":String(ready),"elapsedMs":String(millis(began))])
+                }
                 try Task.checkCancellation()
                 try await run(command,token)
                 guard current==token else {return}
@@ -400,8 +418,13 @@ struct Confirmation {
                 }
             }
             guard current==token else {return}
+            if let feed=device.feed,feed.running {
+                trace(.observe,["method":"windowStream","frames":String(feed.frames)])
+            }
+            device.feed?.stop()
             busy=false;work=nil;dispatched=false
             if !waiting.isEmpty {execute(waiting.removeFirst(),source:"queue");return}
+            if listening,!draft.isEmpty,!dialogue.awaitingBody,followUp==nil {preview(draft)}
             settle()
         }
     }
@@ -831,7 +854,8 @@ struct Confirmation {
             let captured = millis(start)
             try Task.checkCancellation()
             let frame=contactWords.enabled ? target.frame:nil
-            let result = try await Task.detached(priority:.userInitiated) {try Reader.recognize(image,term,rosterFrame:frame)}.value
+            let scan=try await device.scan(image,in:target)
+            let result = try await Task.detached(priority:.userInitiated) {try Reader.recognize(scan,term,rosterFrame:frame)}.value
             await learnScreenTitles(result.contactTitles,in:target)
             try Task.checkCancellation()
             guard device.valid(target) else {throw Problem("窗口已切换，未显示识别结果。")}
@@ -1102,11 +1126,15 @@ struct Confirmation {
         dialogue.draft?.channel=app.name
         dialogue.draft?.body=body
         dialogue.attempted=false
+        if let scene=try? device.scene(),scene.bundle==app.bundle {
+            device.watch(scene,message.position==nil ? .text(2200):.feedback)
+        }
         if message.position==nil {
             let scene=try device.scene()
             try flow.checkWindow(scene)
             status="识别当前窗口"
             let rows=await device.visiblePeople(flow,in:scene)
+            if device.valid(scene) {device.watch(scene,.feedback)}
             try Task.checkCancellation()
             if scene.bundle==flow.bundle,device.valid(scene) {
                 learnContacts(rows.map(\.name))
@@ -1187,7 +1215,7 @@ struct Confirmation {
                         retried=true
                         if flow.stage == .list,flow.visibleChoice != nil {flow.preferVisual=true}
                         status="重新定位"+flow.stage.title
-                        try await Task.sleep(for:.milliseconds(flow.stage == .verify ? 160 : 65))
+                        try await device.waitForView(scene,flow.stage == .verify ? 160 : 65)
                     }
                     let readStart=tick()
                     var observed=try await readyObservation(flow,in:scene)
@@ -1283,7 +1311,7 @@ struct Confirmation {
                 if flow.stage == .list || (flow.stage == .verify && o.sent==true) {break}
                 if flow.stage != .verify,flow.stage != .search || o.empty != nil,flow.isReady(o),flow.stage != .contact || !flow.localMatches(o.rows ?? []).isEmpty {break}
             }
-            try await Task.sleep(for:.milliseconds(flow.stage == .list ? 85 : 36))
+            try await device.waitForView(scene,flow.stage == .list ? 85 : 36)
             guard device.valid(scene) else {throw Problem("目标窗口已变化，停止操作。")}
             sample=await device.observe(flow,in:scene)
             try Task.checkCancellation()
@@ -1323,13 +1351,13 @@ struct Confirmation {
             let now=tick()
             let initial:Int
             switch flow.stage {
-            case .editor,.dispatch: initial=28
-            case .list: initial=88
-            case .contact,.verify: initial=144
-            case .search: initial=52
+            case .editor,.dispatch: initial=10
+            case .list: initial=32
+            case .contact,.verify: initial=24
+            case .search: initial=18
             }
             flow.settleUntil=now+Double(max(150,delay))/1000
-            try await Task.sleep(for:.milliseconds(initial))
+            try await device.waitForView(scene,initial)
         } else {
             let pause = flow.waits>0 || flow.stage == .contact || flow.stage == .verify ? 480 : 230
             try await Task.sleep(for:.milliseconds(max(pause,delay)))
@@ -1414,10 +1442,11 @@ private extension Pilot {
             _=try await apply(.init(action:.click,text:option.label,x:option.x,y:option.y),scene,command)
         }
         try valid()
+        if device.feed?.running != true {device.watch(scene,.text(1600))}
         status="正在查找搜索入口"
         var panel=await device.searchPanel(in:scene)
         if panel.fields.isEmpty && panel.buttons.isEmpty {
-            try await Task.sleep(for:.milliseconds(65))
+            try await device.waitForView(scene,65)
             try valid()
             panel=await device.searchPanel(in:scene)
         }
@@ -1439,7 +1468,7 @@ private extension Pilot {
         let deadline=tick()+(web && panel.buttons.isEmpty ? 0.12:1.0)
         var delay=32
         repeat {
-            try await Task.sleep(for:.milliseconds(delay))
+            try await device.waitForView(scene,delay)
             try valid()
             if hint.position==nil && device.findReady(scene) {return true}
             let fresh=await device.searchPanel(in:scene)
@@ -1510,15 +1539,19 @@ private extension Pilot {
         // Read the actual icon straight away on custom-drawn controls.
         // If it isn't visible yet, retain the existing delayed AX retries.
         let route=scene.bundle+"."+String(term.hashValue)
-        if (symbol != nil || BallColor(term) != nil || visualRoutes.contains(route) || lastVision?.name==term),
+        if (symbol != nil || BallColor(term) != nil || visualRoutes.contains(route) || lastVision?.name==term ||
+            device.feed?.text.primed(scene)==true),
            rows.isEmpty,device.screen,!field,!enumerate {
             useOCR=true
             rows=try await read()
             if rows.isEmpty {useOCR=false}
         }
+        if rows.isEmpty,!field,!enumerate,!term.isEmpty,device.screen {
+            device.watch(scene,.text(1600))
+        }
         for delay in [45,105,195] {
             if !rows.isEmpty || tick()-began>0.45 {break}
-            try await Task.sleep(for:.milliseconds(delay))
+            try await device.waitForView(scene,delay)
             rows=try await read()
         }
         if rows.isEmpty,!enumerate,!field,!term.isEmpty,device.screen {
@@ -1701,20 +1734,69 @@ private extension Pilot {
 
 
 @MainActor private extension Pilot {
-    // Voice partials may prepare recognition, but can never select or dispatch.
+    func cancelPreparation() {
+        leadWork?.cancel();leadWork=nil;lead=nil;opening=false
+        previewJob?.cancel();previewJob=nil
+        device.feed?.stop()
+    }
+    func openingClause(_ text:String)->VoiceLead? {
+        guard useLocal,let proposal=VoiceLead.parse(text,lookup:device.bundleID(for:)),
+              !appAliases.contains(where:{$0.id==ApplicationSearch.key(proposal.name)}) else {return nil}
+        return proposal
+    }
     func preview(_ text:String) {
         previewJob?.cancel()
-        guard let (_,name)=Local.namedControl(text),device.screen else {return}
+        let proposal=openingClause(text)
+        if proposal != lead {
+            leadWork?.cancel();leadWork=nil;lead=proposal;opening=false
+            device.feed?.stop()
+            if let proposal {
+                let turn=speechToken
+                leadWork=Task { [weak self] in
+                    do {
+                        try await Task.sleep(for:.milliseconds(230))
+                        guard let self,self.speechToken==turn,self.listening,!self.busy,
+                              self.lead==proposal,self.openingClause(self.draft)==proposal else {return false}
+                        self.opening=true
+                        let target=LaunchRequest(name:proposal.name,bundle:proposal.bundle,followUp:"")
+                        try await self.activate(target,self.draft)
+                        try Task.checkCancellation()
+                        if self.speechToken==turn,!self.busy,let scene=try? self.device.scene(),
+                           scene.bundle==proposal.bundle {
+                            self.prepareView(self.draft,scene)
+                        }
+                        return true
+                    } catch {return false}
+                }
+            }
+        }
+        // A partial may prepare visual evidence. The final request still
+        // resolves the current controls, recipient, draft and input target.
+        guard device.screen else {return}
         previewJob=Task { [weak self] in
             do {
-                try await Task.sleep(for:.milliseconds(140))
-                guard let self,!self.busy,self.draft==text,let scene=try? self.device.scene() else {return}
-                let term=TargetHint(name).label
-                guard await self.device.controls(term,in:scene).isEmpty else {return}
-                try Task.checkCancellation()
-                _=try await self.visualOptions(term,in:scene)
+                try await Task.sleep(for:.milliseconds(80))
+                guard let self,self.listening,!self.busy,self.draft==text,
+                      let scene=try? self.device.scene(),self.device.valid(scene),
+                      proposal==nil || proposal?.bundle==scene.bundle else {return}
+                self.prepareView(text,scene)
+                if let (_,name)=Local.namedControl(text),ControlSymbol(name) != nil || BallColor(name) != nil {
+                    let term=TargetHint(name).label
+                    guard await self.device.controls(term,in:scene).isEmpty else {return}
+                    try Task.checkCancellation()
+                    _=try await self.visualOptions(term,in:scene)
+                }
             } catch {}
         }
+    }
+    func prepareView(_ text:String,_ scene:Scene) {
+        let raw=CommandsEN.normalize(Intent.clean(text))
+        if Action.messaging(raw) || DirectMessage.parse(raw) != nil {
+            device.watch(scene,.text(2200))
+        } else if Local.namedControl(raw) != nil || Reader.query(raw) != nil ||
+                  DesktopGoal.parse(raw) != nil || ScreenCondition(raw) != nil || lead != nil {
+            device.watch(scene,.text(1600))
+        } else {device.feed?.stop()}
     }
     func visualOptions(_ name:String,in scene:Scene) async throws ->[LocalOption] {
         try Task.checkCancellation()
@@ -1725,6 +1807,7 @@ private extension Pilot {
         if let old=lastVision,old.pid==scene.pid,old.id==scene.id,old.name==name,
            tick()-old.time<1.5,old.frame==image {return old.hits}
         let frame=contactWords.enabled ? scene.frame:nil
+        let reader=device
         let job=Task.detached(priority:.userInitiated) { ()->([LocalOption],[String]) in
             if let icon {
                 let hits=icon.options(in:image)
@@ -1734,7 +1817,7 @@ private extension Pilot {
                 let hits=frame.circles(color)
                 if !hits.isEmpty {return (hits,[])}
             }
-            guard let result=try? Reader.recognize(image,name,exact:true,rosterFrame:frame) else {return ([],[])}
+            guard let scan=try? await reader.scan(image,in:scene),let result=try? Reader.recognize(scan,name,exact:true,rosterFrame:frame) else {return ([],[])}
             return (result.options,result.contactTitles)
         }
         let (hits,titles)=await withTaskCancellationHandler(operation:{await job.value},onCancel:{job.cancel()})
@@ -1753,6 +1836,7 @@ private extension Pilot {
     func observe(_ condition:ScreenCondition) async throws ->String? {
         let scene=try device.scene(),start=tick()
         var frames=0,found=false
+        device.watch(scene,.text(1600))
         status="等待「"+condition.label+"」"
         repeat {
             try Task.checkCancellation()
@@ -1764,7 +1848,7 @@ private extension Pilot {
             }
             guard device.valid(scene) else {throw Problem("观察的目标窗口已变化。")}
             if found || !condition.wait {break}
-            try await Task.sleep(for:.milliseconds(90))
+            try await device.waitForView(scene,90)
         } while tick()-start<10
         trace(.observe,["frames":String(frames),"matched":String(found),"ms":String(millis(start))])
         if !found,condition.wait,condition.otherwise==nil {throw Problem("等待 10 秒后仍未看到「"+condition.label+"」。")}
@@ -1902,16 +1986,28 @@ private extension Pilot {
             } else {finish("已按住，说「松开」即可结束","本机",save:false)}
         case .track(let color,let duration):
             guard let scene else {throw Problem("没有找到要跟踪的窗口。")}
+            device.watch(scene,.tracking)
             status="跟踪"+color.name
-            var tracked:TrackPoint?,frames=0,hits=0
+            var tracked:TrackPoint?,frames=0,hits=0,lastSample = -Double.infinity
             defer {device.clear()}
             repeat {
                 try Task.checkCancellation()
                 guard device.valid(scene) else {break}
-                let image=try await device.grab(scene,maxEdge:640)
-                let points=await Task.detached(priority:.userInitiated) {
-                    PixelFrame(image,edge:640)?.circles(color) ?? []
-                }.value
+                let points:[LocalOption]
+                if let sample=device.feed?.takeFrame(in:scene) {
+                    points=await Task.detached(priority:.userInitiated) {
+                        sample.image().flatMap{PixelFrame($0)}?.circles(color) ?? []
+                    }.value
+                } else if device.feed?.running==true,tick()-lastSample<0.18 {
+                    try await device.waitForView(scene,34)
+                    continue
+                } else {
+                    let image=try await device.grab(scene,maxEdge:640)
+                    points=await Task.detached(priority:.userInitiated) {
+                        PixelFrame(image,edge:640)?.circles(color) ?? []
+                    }.value
+                }
+                lastSample=tick()
                 try Task.checkCancellation()
                 guard device.valid(scene) else {break}
                 frames+=1
@@ -1923,7 +2019,7 @@ private extension Pilot {
                     hits+=1
                     device.draw(Action(action:.point,text:color.name,x:point.x,y:point.y),frame:scene.frame,hold:true)
                 } else {device.clear()}
-                try await Task.sleep(for:.milliseconds(12))
+                if device.feed?.running != true {try await Task.sleep(for:.milliseconds(12))}
             } while tick()-start<duration
             trace(.observe,["frames":String(frames),"hits":String(hits)])
             guard hits>0 else {throw Problem("这段时间没有看到"+color.name+"。")}

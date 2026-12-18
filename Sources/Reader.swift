@@ -16,32 +16,38 @@ enum Reader {
         var options=[LocalOption]()
         var contactTitles=[String]()
     }
-    static func searchLabels(_ image:Data)throws->[LocalOption] {
+    struct Scan:@unchecked Sendable {
+        let observations:[VNRecognizedTextObservation]
+    }
+    static func scan(_ image:Data)throws->Scan {
+        try Task.checkCancellation()
         let reader=VNRecognizeTextRequest()
         reader.recognitionLevel = .accurate
         reader.recognitionLanguages=["zh-Hans","en-US"]
         reader.usesLanguageCorrection=false
         try VNImageRequestHandler(data:image,options:[:]).perform([reader])
         try Task.checkCancellation()
-        let labels=(reader.results ?? []).compactMap { item -> LocalOption? in
+        return Scan(observations:reader.results ?? [])
+    }
+    static func searchLabels(_ image:Data)throws->[LocalOption] {
+        searchLabels(try scan(image))
+    }
+    static func searchLabels(_ scan:Scan)->[LocalOption] {
+        let labels=scan.observations.compactMap { item -> LocalOption? in
             guard let text=item.topCandidates(1).first?.string.trim,SearchUI.launcher(text) else {return nil}
             return LocalOption(label:text,x:(item.boundingBox.midX*1000).clamped,y:((1-item.boundingBox.midY)*1000).clamped)
         }
         return LocalOption.ordered(labels)
     }
     static func recognize(_ image:Data,_ term:String,exact:Bool=false,rosterFrame:CGRect?=nil) throws -> Result {
-        let reader = VNRecognizeTextRequest()
-        reader.recognitionLevel = .accurate
-        reader.recognitionLanguages = ["zh-Hans","en-US"]
-        reader.usesLanguageCorrection = false
-        let handler = VNImageRequestHandler(data:image,options:[:])
-        try handler.perform([reader])
-        try Task.checkCancellation()
-        let lines = (reader.results ?? []).compactMap {$0.topCandidates(1).first}
+        try recognize(scan(image),term,exact:exact,rosterFrame:rosterFrame)
+    }
+    static func recognize(_ scan:Scan,_ term:String,exact:Bool=false,rosterFrame:CGRect?=nil) throws -> Result {
+        let lines = scan.observations.compactMap {$0.topCandidates(1).first}
         if lines.isEmpty {throw Problem("本机没有识别到文字。请让目标区域清晰可见。")}
         var result=try match(lines,term,exact:exact)
         if let frame=rosterFrame {
-            let labels=ChatVision.project(reader.results ?? [],onto:frame)
+            let labels=ChatVision.project(scan.observations,onto:frame)
             result.contactTitles=ChatVision.roster(labels,frame:frame)?.rows.map(\.name) ?? []
         }
         return result
