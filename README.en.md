@@ -4,7 +4,7 @@
 
 Control your Mac by voice. Lightdive transcribes speech, finds a window and locates controls on your device. When several buttons match, say “second” or click a numbered option. Say “stop” to interrupt a running task.
 
-**0.5.1 development build** · macOS 14 or later · Intel x86_64 · Swift / AppKit / SwiftUI
+**0.5.2 development build** · macOS 14 or later · Intel x86_64 · Swift / AppKit / SwiftUI
 
 ![Lightdive walkthrough showing a spoken command, numbered choices, the click result and the double-Esc shortcut](docs/guide-en.gif)
 
@@ -13,7 +13,7 @@ Control your Mac by voice. Lightdive transcribes speech, finds a window and loca
 1. [Build and start Lightdive](#build-on-an-intel-mac). From the project directory, run `open Tests/Workbench.en.html` to open the English practice page.
 2. Enter a note title and click **Save note**. Two **Select** buttons will appear.
 3. Say **“Click Select”**. When Lightdive offers two numbered choices, say **“Second”**. The button on the right will darken and the result will show **Right**.
-4. Press **Esc** twice to pause listening. Click the waveform to resume. Dark dots stay still until the microphone is active. Green bars move while Lightdive listens, including during a task.
+4. Press **Esc** twice to pause listening. Click the waveform to resume. The translucent dark background stays the same. Dark dots stay still until the microphone is active. Green bars move while Lightdive listens, including during a task.
 
 The animation shows the actual Lightdive overlay with simulated input. The practice page keeps your entries in the current tab.
 
