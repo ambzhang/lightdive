@@ -104,7 +104,28 @@ import Foundation
     try expect(pilot.marks.book.visible.count==2,"restore all")
     d.activeBundle="another"
     pilot.recallPlate()
-    try expect(pilot.lastPlate?.value=="free" && pilot.marks.book.visible.count==1,"do not carry target to another app")
+    try expect(pilot.lastPlate?.value=="free" && pilot.screenSummary.text != nil,"do not carry target to another app")
+    pilot.typing=false // End the keyboard follow-up before simulating voice.
+    let long=String(repeating:"测试内容，覆盖多个段落和超长回复。\n",count:34)
+    var tiny=scene
+    tiny.frame=CGRect(x:0,y:0,width:165,height:80)
+    pilot.presentReply(long,step:.init(action:"done"),scene:tiny)
+    pilot.finish(long,"在线")
+    try expect(!pilot.showingReply && pilot.screenSummary.text==long,"long answer goes to the display, not HUD")
+    pilot.clearResult()
+    try expect(pilot.screenSummary.text==long && !pilot.expanded,"summary survives HUD timeout")
+    pilot.recallPlate()
+    try expect(pilot.screenSummary.text==long && !pilot.showingReply,"recall long summary from another window")
+    _=try await pilot.personalCommand("关闭摘要")
+    try expect(pilot.screenSummary.text==nil && !pilot.showingReply,"voice closes the summary")
+    for frame in [CGRect(x:0,y:20,width:340,height:190),CGRect(x:-1440,y:0,width:1440,height:850)] {
+        let panel=ScreenSummary.frame(for:long,in:frame)
+        try expect(frame.contains(panel) && panel.height<=frame.height,"stay in target display")
+    }
+    pilot.presentReply("简短回复",step:.init(action:"answer"),scene:nil)
+    try expect(pilot.screenSummary.text=="简短回复","free answers use the screen summary")
+    pilot.reset()
+    try expect(pilot.screenSummary.text==nil,"reset clears independent summary")
     d.reset()
     pilot.reset()
     try expect(pilot.lastPlate==nil && !pilot.floatingReply,"forget replies on reset")

@@ -76,6 +76,7 @@ struct Confirmation {
     var releaseKeyboard:()->Void={}
     @Published var draft = ""
     @Published var reply = ""
+    let screenSummary=ScreenSummary()
     @Published var floatingReply=false
     @Published var lastPlate:DesktopStep?
     var plateScope:WindowScope?
@@ -238,7 +239,7 @@ struct Confirmation {
     }
     private func cancelExecution(keepMarks:Bool=false) {
         intent.reset();channel?.close();channel=nil;activeCloud=false;cloudWaiting=false
-        releaseMouse();releaseKeys();if !keepMarks {marks.clear()};floatingReply=false;taskPaused=false
+        releaseMouse();releaseKeys();if !keepMarks {marks.clear();screenSummary.clear()};floatingReply=false;taskPaused=false
         device.feed?.stop()
         cancelPreparation();lastVision=nil
         if busy {
@@ -491,6 +492,7 @@ struct Confirmation {
         (device as? MacDevice)?.imageQuality=online.enabled ? min(0.95,max(0.35,Double(online.behavior.jpegQuality)/100)):0.73
         marks.strokeMS=online.enabled ? online.behavior.stroke:60
         device.feed?.archive=online.enabled && online.film==false ? nil:archive
+        screenSummary.clear()
         prompt=command;reply="";floatingReply=false;busy=true;status="准备中";error=false;device.clear()
         work=Task {
             do {
@@ -557,6 +559,10 @@ struct Confirmation {
         memory = Array(memory.suffix(4))
     }
     func finish(_ message:String,_ info:String,save:Bool=true) {
+        if !floatingReply && !error && info != "待补充" && !dialogue.awaitingBody && followUp==nil,
+           message.count>80 || message.contains("\n") {
+            presentReply(message,step:.init(action:"answer"),scene:nil)
+        }
         reply = message;status = info
         if save {remember(prompt,message)}
         // Do not let synthesised replies become commands or interrupt a follow-up.
@@ -1001,7 +1007,7 @@ struct Confirmation {
             record(Timing(route:"理解指令",modelID:config.id,first:out.first,inference:out.elapsed,total:out.elapsed))
             if let plan=MessageIntent.read(out.text) {
                 if plan.intent=="answer",let answer=plan.answer?.trim,!answer.isEmpty {
-                    finish(answer,"已回答")
+                    presentReply(answer,step:.init(action:"answer"),scene:nil);finish(answer,"已回答")
                     return
                 }
                 if plan.intent=="other" {
@@ -1019,7 +1025,7 @@ struct Confirmation {
             let packet=MessageIntent.packet(raw,app:explicit?.name,last:last,front:foreground,draft:candidate.draft,pending:dialogue.draft)
             let out=try await onlineRead(packet,profile)
             if let plan=MessageIntent.read(out.text) {
-                if plan.intent=="answer",let answer=plan.answer {finish(answer,"在线");return}
+                if plan.intent=="answer",let answer=plan.answer {presentReply(answer,step:.init(action:"answer"),scene:nil);finish(answer,"在线");return}
                 if let note=plan.draft(request:raw,local:candidate.draft,pending:dialogue.draft,channel:explicit?.name ?? last ?? foreground) {
                     decision=candidate.bind(note)
                 }
@@ -1030,6 +1036,7 @@ struct Confirmation {
         var command=raw
         switch decision {
         case .answer(let answer):
+            presentReply(answer,step:.init(action:"answer"),scene:nil)
             finish(answer,"本机",save:false)
             return
         case .command(let full):

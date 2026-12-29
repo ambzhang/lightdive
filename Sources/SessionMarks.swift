@@ -345,11 +345,27 @@ final class MarksView:NSView {
         if let last=lastPlate,last.action=="reply",last.id != item.id,last.stay != "keep",let id=last.id {
             marks.erase(id)
         }
-        lastPlate=item;plateScope=scene.map(WindowScope.init);floatingReply=false
-        guard let scene,device.valid(scene),!scene.background,!text.isEmpty,text.count<=240,
-              scene.frame.width>=300,scene.frame.height>=145 else {return}
+        screenSummary.clear()
+        floatingReply=false
+        guard !text.isEmpty else {return}
+        func showSummary() {
+            if let previous=lastPlate,previous.action=="reply",previous.stay != "keep",let id=previous.id {
+                marks.erase(id)
+            }
+            lastPlate=DesktopStep(action:"reply",text:text,value:"free")
+            plateScope=nil
+            screenSummary.show(text,scene:scene,display:device is MacDevice)
+            floatingReply=true
+        }
+        // Short, attached explanations stay by their target. Answers live on
+        // the display even when the window is small, inactive or absent.
+        guard step?.action != "answer",text.count<=80,!text.contains("\n"),
+              item.value != "free" || step?.action=="done",
+              let scene,device.valid(scene),!scene.background,
+              scene.frame.width>=300,scene.frame.height>=145 else {showSummary();return}
         let layout=PlateText(text,reply:true,width:scene.frame.width)
-        guard layout.size.height+24<=scene.frame.height else {return}
+        guard layout.size.height+24<=scene.frame.height else {showSummary();return}
+        lastPlate=item;plateScope=WindowScope(scene)
         do {
             if !marks.summary(in:scene).isEmpty,let duplicate=marks.book.visible.last(where:{$0.text==text && $0.action != "reply"}) {
                 lastPlate=duplicate
@@ -357,7 +373,7 @@ final class MarksView:NSView {
                 try marks.set(item,in:scene,device:device)
             }
             floatingReply=true
-        } catch {floatingReply=false}
+        } catch {showSummary()}
     }
     func recallPlate() {
         guard let item=lastPlate,let text=item.text else {return}
@@ -371,6 +387,9 @@ final class MarksView:NSView {
         reply=message;status="";error=false
     }
     func localAnnotation(_ raw:String,key:String) async throws->Bool {
+        if ["关闭摘要","收起摘要","closesummary"].contains(key),screenSummary.text != nil || lastPlate != nil {
+            screenSummary.clear();clearResult(keepReplyContext:true);return true
+        }
         if ["再显示刚才的回复","刚才说了什么","重新显示回复","repeatanswer"].contains(key),lastPlate != nil {
             recallPlate();return true
         }
@@ -457,6 +476,18 @@ extension SessionMarks {
         guard view.items.isEmpty else {throw Problem("Overlay not cleared")}
         try marks.set(.init(action:"restore",id:"all"),in:scene,device:mac)
         guard view.items.count==2 else {throw Problem("Restore failed")}
+        let summary=ScreenSummary()
+        let sample=String(repeating:"这是一条用于测试换行与滚动的摘要。\n",count:24)
+        summary.show(sample,scene:scene,display:true)
+        guard let pane=summary.panel,let screen=pane.screen,pane.isVisible,
+              !pane.isKeyWindow,screen.visibleFrame.contains(pane.frame),
+              summary.text==sample,pane.frame.height<=screen.visibleFrame.height else {
+            throw Problem("Screen summary was hidden or clipped")
+        }
+        pane.display()
+        summary.clear()
+        guard !pane.isVisible,summary.text==nil else {throw Problem("Summary did not close")}
+        print("PASS long screen summary: visible, inside display, full text, no focus theft, dismissed")
         print("PASS native overlay: aligned, non-activating, ignores mouse, attached reply, move, clear, restore")
     }
 }

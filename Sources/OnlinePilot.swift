@@ -16,7 +16,7 @@ import Foundation
         online.push=active;online.save(prefs)
     }
     func forgetOnline() {
-        archive.clear();marks.clear();lastPlate=nil;plateScope=nil;sessionNotes=[];cloudTrail=[];cloudContext=nil
+        archive.clear();marks.clear();screenSummary.clear();lastPlate=nil;plateScope=nil;sessionNotes=[];cloudTrail=[];cloudContext=nil
         prefs.removeObject(forKey:SavedExchange.store);memory.removeAll()
     }
     func apiKey(_ profile:Profile)throws->String {
@@ -92,7 +92,7 @@ import Foundation
         let t=SpeechBoundary.key(raw)
         if try await localAnnotation(raw,key:t) {return true}
         if ["清除标注","清空标注","取消标注","clearmarks"].contains(t) {
-            marks.erase("all");device.clear();finish("已清除标注","本机",save:false);return true
+            screenSummary.clear();marks.erase("all");device.clear();finish("已清除标注","本机",save:false);return true
         }
         if ["清除画面记录","忘掉刚才的画面","clearreplay"].contains(t) {
             archive.clear();finish("已清除画面记录","本机",save:false);return true
@@ -323,6 +323,7 @@ import Foundation
                     }
                 case "point","box","arrow","line","circle","label","note","edit","erase","restore","restyle","moveMark":
                     guard let scene,device.valid(scene) else {consumed=true;return}
+                    if name=="erase" && (step.id==nil || step.id=="all") {screenSummary.clear()}
                     try marks.set(step,in:scene,device:device);trail.append("Updated annotation "+(step.id ?? "mark"))
                 case "release":releaseMouse();releaseKeys();trail.append("Released")
                 default:
@@ -452,7 +453,9 @@ import Foundation
         let answer=final ?? ""
         (voice as? LiveSpeech)?.signal("Task result: "+answer)
         SavedExchange.add(Turn(user:raw,assistant:answer),online,prefs)
-        if !needsAnswer,let step=answerStep {presentReply(answer,step:step,scene:answerScene)}
+        if !needsAnswer {
+            presentReply(answer,step:answerStep ?? .init(action:"answer",value:"free"),scene:answerScene)
+        }
         finish(answer,needsAnswer ? "待补充":"在线 · \(millis(start)) ms")
     }
 }

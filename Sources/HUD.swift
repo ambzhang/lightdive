@@ -155,7 +155,7 @@ struct HUD:View {
             Button("再显示刚才的回复"){session.recallPlate()}.disabled(session.busy)
             Button("复制上次回复"){NSPasteboard.general.clearContents();NSPasteboard.general.setString(text,forType:.string)}
         }
-        Button("清除标注"){session.marks.erase("all");session.device.clear();session.floatingReply=false;session.clearResult(keepReplyContext:true)}.disabled(session.busy)
+        Button("清除标注"){session.screenSummary.clear();session.marks.erase("all");session.device.clear();session.floatingReply=false;session.clearResult(keepReplyContext:true)}.disabled(session.busy)
         Button("收起"){session.dismiss()}
         Button("退出轻指"){NSApp.terminate(nil)}
     }

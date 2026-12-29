@@ -4,7 +4,7 @@
 
 Control your Mac by voice. By default Lightdive transcribes speech, finds a window and locates controls on your device. When several buttons match, say “second” or click a numbered option. Say “stop” to interrupt a running task.
 
-**0.8.1 development build** · macOS 14 or later · Intel x86_64 · Swift / AppKit / SwiftUI
+**0.8.2 development build** · macOS 14 or later · Intel x86_64 · Swift / AppKit / SwiftUI
 
 ![Lightdive walkthrough showing a spoken command, numbered choices, the click result and the double-Esc shortcut](docs/guide-en.gif)
 
@@ -21,7 +21,7 @@ The Intel application bundle includes bilingual speech and a local Qwen model. F
 
 ### On-device dictation with online actions
 
-Select Online and On-device speech to retain local hotwords. When cloud intent detection is on, the model checks the transcript first. Simple scrolling, shortcut commands and exact matches for one native button can run locally. More complex tasks still use the visual planner. For faster Astra responses choose low for both reasoning settings. Larger labels and replies wrap inside the window. Longer answers use the scrollable panel.
+Select Online and On-device speech to retain local hotwords. When cloud intent detection is on, the model checks the transcript first. Simple scrolling, shortcut commands and exact matches for one native button can run locally. More complex tasks still use the visual planner. For faster Astra responses choose low for both reasoning settings. Short labels stay by the annotated control. Answers and long replies appear in Summary at the top right of the active display. Drag the header to move it, scroll to read, copy the full text or close it. Say “Close summary” or “Repeat answer” to dismiss or recall it.
 
 On-device dictation automatically uses [VoxLock](https://k2-fsa.github.io/sherpa/onnx/speech-enhancement/voxlock.html) and CAM++ to reduce competing voices. Start speaking normally. The first roughly three seconds of clear speech form an in-memory reference. Stop and restart listening to learn a new voice. Another speaker starting first, short speech or overlapping voices can still cause mistakes or missing words. This cannot verify identity. You can disable it under Microphone and shortcuts.
 
