@@ -166,7 +166,8 @@ struct SavedExchange:Codable {
     static let store="online.userHistory"
     static func read(_ prefs:UserDefaults)->[Self] {
         guard let d=prefs.data(forKey:store),let items=try? JSONDecoder().decode([Self].self,from:d) else {return []}
-        let keep=items.filter{Date().timeIntervalSince($0.date)<7*86400}
+        let days=max(1,min(90,OnlineSettings.load(prefs).behavior.historyDays))
+        let keep=items.filter{Date().timeIntervalSince($0.date)<Double(days)*86400}
         if keep.count != items.count {prefs.set(try? JSONEncoder().encode(keep),forKey:store)}
         return keep
     }

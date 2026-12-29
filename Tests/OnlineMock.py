@@ -17,8 +17,31 @@ class Service(BaseHTTPRequestHandler):
             pass
 
     def run_turn(self):
-        payload = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        length = int(self.headers['Content-Length'])
+        raw = self.rfile.read(length)
+        if len(raw) != length:  # client cancelled a losing stream
+            return
+        payload = json.loads(raw)
         assert payload["model"] == "fake" and not self.headers.get('Authorization')
+        if 'tools' not in payload:
+            if self.path == '/responses':
+                parts = payload['input'][0]['content']
+                assert len(parts) == 1 and parts[0]['type'] == 'input_text'
+                phrase = parts[0]['text']
+            else:
+                phrase = payload['messages'][-1]['content']
+            assert phrase in ('background', 'look', 'look here', 'slow')
+            if phrase == 'slow':
+                time.sleep(.12)
+            answer = json.dumps(dict(addressed=.1 if phrase=='background' else .9,
+                                    actionable=.2 if phrase=='look' else .95, think=True, plan="test only"))
+            body = json.dumps(dict(output_text=answer)).encode()
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         assert payload['tools'] and payload["stream"]
         chat = self.path == "/chat/completions"
         if chat:

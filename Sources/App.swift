@@ -245,6 +245,17 @@ final class CommandPanel:NSPanel {
             RunLoop.main.run()
             return
         }
+        let diagnostic=CommandLine.arguments.dropFirst()
+        if diagnostic.first=="--rtc-loopback" || diagnostic.first=="--check-live-synthetic-openai" {
+            let local=diagnostic.first=="--rtc-loopback"
+            let port=local ? Int(diagnostic.last ?? ""):nil
+            guard (local && diagnostic.count==2 && port != nil) || (!local && diagnostic.count==1) else {exit(2)}
+            Task { @MainActor in
+                do {try await LivePractice.run(port:port);exit(0)}
+                catch {print(error.localizedDescription);exit(1)}
+            }
+            RunLoop.main.run();return
+        }
         if CommandLine.arguments.dropFirst().first=="--check-annotations" {
             do {try SessionMarks.practice();exit(0)}
             catch {print(error.localizedDescription);exit(1)}

@@ -25,6 +25,9 @@ import AppKit
             render(SettingsPane(session:p,close:{}),484,478,"settings-"+language)
             p.online.enabled=true
             render(SettingsPane(session:p,close:{}),484,478,"model-"+language)
+            p.online.ear = .live
+            p.online.behavior.video=true
+            render(SettingsPane(session:p,close:{}),484,478,"live-"+language)
             NSApp.terminate(nil)
             return
         }

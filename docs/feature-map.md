@@ -17,14 +17,14 @@
 | 观察和回看 | 「刚才弹出了什么」「清除画面记录」 | 只回看曾观察的任务窗口。在线支持指定区域、局部放大、前后帧核对、等待变化、按序回看。本机可对缓存帧再次读字。回看缓存限于内存 |
 | 个性化 | 「请记住……」或编辑长期偏好 | 在线任务可以使用偏好、任务笔记、最近上下文。按日期回顾需自行启用本机七天问答记录。可以清除记录 |
 | 连接与速度 | 设置中选择在线、服务、模型、听写和执行选项 | OpenAI、DeepSeek、兼容接口，或通过官方 Codex CLI 连接 ChatGPT。支持分轮思考、优先处理、单路、慢时补发和双路竞速。模型档位取决于服务支持 |
-| 费用 | 配置单价、每日和累计预算 | API 依据已返回用量估算。语音、订阅、取消的请求、并行请求等费用可能未计入，服务方账单为准 |
+| 费用 | 配置单价、每日和累计预算 | API 依据已返回用量估算。GPT Live 按时长估算。其他语音、订阅、取消的请求、并行请求等费用可能未计入，服务方账单为准 |
 
 ## 差异与验证边界
 
 - 首次安装保持离线。离线能处理本机识别与操作流程，任意画面推理和复杂讲解需要用户配置视觉模型。
-- GPT Live 通过音频 WebSocket 接收听写。画面由任务执行器按需获取。尚未移植持续视频共享、全套语音判定阈值与说话过程中并行询问多个云端模型的机制。
+- GPT Live 支持音频 WebSocket，也可用 WebRTC 持续发送所选显示器画面和语音。可调节语音意图、句子完整度和应用预判阈值。支持同一任务模型最多 4 个并发文字预判，最终操作仍由当前指令决定。
 - ChatGPT 路径用官方 CLI 登录和获取完整计划。在线模型能力、转写服务、真实账号、成本与速度需要分别实测。本地模拟接口只验证协议和执行逻辑。
-- 窗口操作、麦克风、快捷键和权限采用 macOS 机制。没有逐项复制 Windows 的系统代理、全部快捷键组合、鼠标外观与动画、配置文件和日志选项。屏幕回看按窗口保留，滚动跟踪在重复纹理、缩放或布局重排时可能失准。
+- 窗口操作、麦克风、快捷键和权限采用 macOS 机制。新增应用代理、可选快捷键、平滑指针、动画速度、静止等待、局部放大图和日志保留设置。与 Windows 原程序仍有差别，包括系统代理机制、任意热键组合、配置文件格式和日志字段。日志只保留步骤元数据，不记录原话、消息或模型思维过程。屏幕回看按窗口保留，滚动跟踪在重复纹理、缩放或布局重排时可能失准。
 
 ## English
 
@@ -34,4 +34,4 @@ Lightdive starts offline. It uses local bilingual speech recognition, OCR and Ac
 
 The optional visual executor supports click, double-click, right-click, move, drag, scroll, hold and release, typing, shortcuts, app launch, window selection across displays, waiting for input or screen changes, follow-up questions, numbered choices, preferences, memory, replay, zoom and task notes. Completed API tool steps can run while the rest of the response streams. Manual input invalidates pending steps. Press ⌃⌥⇧F9 to pause or resume. Use ⌃⌥⇧Return for a pending confirmation.
 
-See [connection options](online.md#english) for the available providers, input devices, latency settings and data flow. GPT Live handles audio over WebSocket. The visual executor requests window images on demand. Continuous video, the entire speech gating and speculative cloud planning system, and every Windows-specific configuration, shortcut, cursor and logging option are not included. The subscription path uses complete plans from the official CLI. Loopback tests cannot establish account availability, real-world latency, cost or recognition quality.
+See [connection options](online.md#english) for the available providers, input devices, latency settings and data flow. GPT Live supports audio over WebSocket and optional continuous screen and microphone streaming over WebRTC. Intent thresholds, early text plans, app prediction, pointer movement, screen timing, proxy and local retention are configurable. The Mac implementation uses native settings and selected shortcuts. It keeps operation metadata without raw speech, message text or reasoning logs. The subscription path uses complete plans from the official CLI. Loopback tests cannot establish account availability, real-world latency, cost or recognition quality.

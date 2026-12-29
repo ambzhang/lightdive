@@ -419,10 +419,10 @@ actor Capture {
         try Task.checkCancellation()
         return (filter,cfg)
     }
-    func grab(_ s:Scene,maxEdge:Int) async throws -> Data {
+    func grab(_ s:Scene,maxEdge:Int,quality:Double=0.73) async throws -> Data {
         let (filter,cfg)=try await source(s,maxEdge:maxEdge)
         let image = try await SCScreenshotManager.captureImage(contentFilter:filter,configuration:cfg)
         try Task.checkCancellation()
-        return try ImageCodec.jpeg(image,quality:0.73)
+        return try ImageCodec.jpeg(image,quality:quality)
     }
 }

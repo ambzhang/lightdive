@@ -114,7 +114,12 @@ struct HUD:View {
         VStack(spacing:6) {
             Button(action:session.pressWave) {
                 SoundBars(meter:session.meter,live:session.listening && session.micLive)
-                    .contentShape(Capsule())
+                    .overlay(alignment:.trailing) {
+                        if session.videoActive {
+                            Image(systemName:"video.fill").font(.system(size:9)).foregroundStyle(.white)
+                                .padding(4).background(Color.red,in:Capsule()).padding(.trailing,3).allowsHitTesting(false)
+                        }
+                    }.contentShape(Capsule())
             }.buttonStyle(.plain).accessibilityLabel(actionLabel).help(actionLabel+NSLocalizedString(" · 按住拖动 · 右键打开菜单",comment:""))
                 .contextMenu {contextMenu}
             if session.expanded {
@@ -136,6 +141,7 @@ struct HUD:View {
             .onExitCommand {if !session.listening {if session.busy {session.stop()} else {session.dismiss()}}}
     }
     @ViewBuilder private var contextMenu:some View {
+        if session.videoActive {Button("停止共享屏幕"){session.stopSharing()}}
         Button(actionLabel,action:session.pressWave)
         Button("键盘输入"){session.typeInstead()}.disabled(session.busy)
         Button("新会话"){session.reset();session.startListening()}.disabled(session.busy)

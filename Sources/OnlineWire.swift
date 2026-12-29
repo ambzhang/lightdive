@@ -15,6 +15,7 @@ struct DesktopStep:Codable,Equatable {
     var lasting:Bool?=nil
     var linkedTo:String?=nil
     var duration:Double? {
+        if action=="pointer" {return Double(ms ?? 4000)/1000}
         if stay=="keep" {return nil}
         return (stay=="long" ? 25.0:6.0)+min(36,Double(text?.count ?? 0)*0.16)
     }
@@ -181,6 +182,7 @@ struct ScreenTurn {
         typealias Object=[String:Any]
         let effort=(firstRound ? config.firstEffort:config.nextEffort) ?? PlanEffort.none
         var rules=DesktopStep.rules
+        if config.behavior.extraScreens,image != nil {rules+="\nImages 2 and 3 enlarge the left and right halves. All coordinates must refer to image 1."}
         if config.ask {rules+="\nUse confirm before sending, paying or deleting."}
         if config.film==false {rules+="\nScreen history is disabled. Do not request replay or watch."}
         if !config.detail {rules+="\nDo not request automatic small-target refinement."}
@@ -190,6 +192,18 @@ struct ScreenTurn {
         let packet=ContextPacket(instructions:rules,request:text,image:image)
         var req=try Wire.request(p,key:key,input:packet)
         var json=try JSONSerialization.jsonObject(with:req.httpBody!) as! Object
+        if config.behavior.extraScreens,let image {
+            let root=p.provider == .responses ? "input":"messages"
+            if var rows=json[root] as? [Object],let i=rows.indices.last,var parts=rows[i]["content"] as? [Object] {
+                for x in [0,500] {
+                    let crop=try ScreenRegion(rect:CGRect(x:x,y:0,width:500,height:1000)).extract(image)
+                    let url="data:image/jpeg;base64,"+crop.base64EncodedString()
+                    if p.provider == .responses {parts.append(["type":"input_image","image_url":url])}
+                    else {parts.append(["type":"image_url","image_url":["url":url]])}
+                }
+                rows[i]["content"]=parts;json[root]=rows
+            }
+        }
         var tool:Object=["name":"act","description":"Perform steps in order, then observe the result.","parameters":DesktopStep.schema]
         if p.provider == .responses {
             tool["type"]="function";tool["strict"]=false
@@ -221,10 +235,10 @@ struct ScreenTurn {
     private var ws:URLSessionWebSocketTask?
     private var previous="",call=""
     private var useHTTP=false
-    private var turns=0
+    private var turns=0,contextTokens=0
     func close() {
         ws?.cancel(with:.goingAway,reason:nil);ws=nil
-        previous="";call="";turns=0
+        previous="";call="";turns=0;contextTokens=0
     }
     typealias Handler = (DesktopStep) async throws -> Void
     typealias Object = [String:Any]
@@ -245,7 +259,7 @@ struct ScreenTurn {
         let tasks=pipes.enumerated().map{index,pipe in
             Task { @MainActor in
                 do {
-                    if index==1 && mode == .delayed {try await Task.sleep(for:.milliseconds(2500))}
+                    if index==1 && mode == .delayed {try await Task.sleep(for:.milliseconds(turn.config.behavior.hedge))}
                     try Task.checkCancellation()
                     let result=try await pipe.single(turn,profile:profile,key:key) {item in
                         if !Task.isCancelled {sink.yield(.action(index,item))}
@@ -282,7 +296,7 @@ struct ScreenTurn {
             result.complete=true;result.first=elapsed;result.steps=items.count
             return result
         }
-        if turns>=12 {close()}
+        if contextTokens>=turn.config.behavior.keepTokens || turns>=max(1,turn.config.behavior.sessionTurns) {close()}
         if turn.config.mode == .openAI && turn.config.reconnect != false && profile.openAITranscription && !useHTTP {
             var chained=turn
             chained.prior=previous;chained.call=call
@@ -322,7 +336,7 @@ struct ScreenTurn {
                         }
                         for a in try output.end() {try await step(a)}
                     },onCancel:{socket.cancel(with:.goingAway,reason:nil)})
-                    previous=output.response;call=output.call;turns+=1
+                    previous=output.response;call=output.call;turns+=1;contextTokens=output.usage.input+output.usage.output
                     return output
                 } catch {
                     close()

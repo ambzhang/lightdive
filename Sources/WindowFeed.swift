@@ -113,6 +113,7 @@ final class VideoSink:NSObject,SCStreamOutput,SCStreamDelegate,@unchecked Sendab
     var simulated:((VideoSink)->Void)?
     #endif
     let text=TextFlights()
+    var maxFPS:Int32=30
     weak var archive:ScreenMemory?
     private var archivedAt=0.0
     func recentFrame(in scene:Scene)->VideoSink.Frame? {scope==WindowScope(scene) ? latest:nil}
@@ -161,7 +162,7 @@ final class VideoSink:NSObject,SCStreamOutput,SCStreamDelegate,@unchecked Sendab
                     let (filter,config)=try await source.source(scene,maxEdge:use.edge)
                     try Task.checkCancellation()
                     guard self?.generation==token,valid() else {throw CancellationError()}
-                    config.minimumFrameInterval=CMTime(value:1,timescale:use.fps)
+                    config.minimumFrameInterval=CMTime(value:1,timescale:min(max(1,self?.maxFPS ?? 30),use.fps))
                     config.queueDepth=4
                     config.capturesAudio=false
                     let active=SCStream(filter:filter,configuration:config,delegate:output)

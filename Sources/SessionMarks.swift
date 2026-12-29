@@ -12,7 +12,7 @@ struct MarkSet {
     }
     var visible:[DesktopStep] {ordered.compactMap{hidden.contains($0) ? nil:items[$0]}}
     var summary:String {ordered.suffix(20).compactMap{id in
-        guard let item=items[id] else {return nil}
+        guard let item=items[id],item.action != "pointer" else {return nil}
         return id+" "+item.action+(hidden.contains(id) ? " hidden":" visible")+" "+(item.text ?? "").clipped(70)
     }.joined(separator:"\n")}
     mutating func apply(_ s:DesktopStep)throws {
@@ -21,7 +21,7 @@ struct MarkSet {
         if let path=s.points,!path.allSatisfy({$0.count==2 && $0.allSatisfy{(0...1000).contains($0)}}) {throw Problem("线条坐标无效。")}
         if s.action=="restore",id=="all" {
             for key in hidden {born[key]=tick()}
-            hidden.removeAll();return
+            hidden.removeAll();if items["_pointer"] != nil {hidden.insert("_pointer")};return
         }
         if s.action=="erase" {
             if id=="all" {hidden.formUnion(items.keys)} else {hidden.insert(id);for (k,m) in items where m.linkedTo==id {hidden.insert(k)}}
@@ -101,8 +101,9 @@ struct MarkSet {
 
 @MainActor final class SessionMarks {
     private(set) var book=MarkSet()
-    var lastID:String? {book.ordered.last}
-    var lastSubject:DesktopStep? {book.visible.last(where:{$0.action != "reply"})}
+    var strokeMS=60
+    var lastID:String? {book.ordered.last{$0 != "_pointer"}}
+    var lastSubject:DesktopStep? {book.visible.last(where:{$0.action != "reply" && $0.action != "pointer"})}
     func erase(_ id:String) {try? book.apply(.init(action:"erase",id:id));draw()}
     func summary(in s:Scene)->String {scope==WindowScope(s) ? book.summary:""}
     private var scope:WindowScope?
@@ -142,7 +143,7 @@ struct MarkSet {
                     guard !self.book.visible.isEmpty else {
                         self.window?.orderOut(nil);self.window=nil;self.watcher=nil;self.last=nil;return
                     }
-                    guard self.book.visible.contains(where:{$0.action != "reply" || $0.value != "free"}) else {continue}
+                    guard self.book.visible.contains(where:{$0.action != "pointer" && ($0.action != "reply" || $0.value != "free")}) else {continue}
                     if let d=try? await device.grab(scene,maxEdge:300),let p=PixelFrame(d,edge:240),!Task.isCancelled {
                         if let old=self.last,p.changed(from:old),let dy=MarkSet.displacement(old,p) {self.book.shift(dy);self.draw()}
                         self.last=p
@@ -154,6 +155,7 @@ struct MarkSet {
     }
     func draw() {
         guard let view=window?.contentView as? MarksView else {return}
+        view.duration=Double(max(10,strokeMS))/1000
         view.items=book.visible
         view.animate(from:book.visible.compactMap{book.born[$0.id ?? ""]}.max() ?? 0)
         view.needsDisplay=true
@@ -189,13 +191,14 @@ enum PlateLayout {
 final class MarksView:NSView {
     var items=[DesktopStep]()
     private var animation:Task<Void,Never>?
+    var duration=0.24
     private var fraction:CGFloat=1
     func animate(from stamp:Double) {
         guard tick()-stamp<0.04,!NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {return}
         animation?.cancel()
         animation=Task { [weak self] in
             while !Task.isCancelled,let self {
-                self.fraction=min(1,max(0,(tick()-stamp)/0.24));self.needsDisplay=true
+                self.fraction=min(1,max(0,(tick()-stamp)/self.duration));self.needsDisplay=true
                 if self.fraction>=1 {return}
                 try? await Task.sleep(for:.milliseconds(16))
             }
@@ -256,6 +259,14 @@ final class MarksView:NSView {
             var anchor:CGPoint?=a
             let path:NSBezierPath
             switch m.action {
+            case "pointer":
+                let length=min(64,max(12,m.lineWidth ?? 20))
+                let arrow=NSBezierPath()
+                arrow.move(to:a)
+                let vertices:[(Double,Double)]=[(0.14,0.91),(0.34,0.69),(0.51,1),(0.69,0.9),(0.51,0.59),(0.84,0.55)]
+                for (x,y) in vertices {arrow.line(to:CGPoint(x:a.x+length*x,y:a.y+length*y))}
+                arrow.close();tint.setFill();arrow.fill();NSColor.black.setStroke()
+                arrow.lineWidth=1.2;arrow.stroke();continue
             case "circle","point","box":
                 let box=r.isEmpty ? CGRect(x:a.x-19,y:a.y-19,width:38,height:38):r
                 path=m.action=="box" ? NSBezierPath(roundedRect:box,xRadius:7,yRadius:7):NSBezierPath(ovalIn:box)

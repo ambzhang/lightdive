@@ -5,8 +5,13 @@ import OSLog
 /// Events are constructed from control flow, never from raw commands, error
 /// descriptions, OCR text, UI labels, recipient names or action payloads.
 final class OperationLog: @unchecked Sendable {
-    static let standard=OperationLog(directory:FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Logs/LightCue",isDirectory:true))
+    static let standard:OperationLog = {
+        let days=UserDefaults.standard.integer(forKey:"logRetentionDays")
+        let size=UserDefaults.standard.integer(forKey:"logBudgetMB")
+        return OperationLog(directory:FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Logs/LightCue",isDirectory:true),
+            limit:min(100,max(1,size/2))*1024*1024,days:days)
+    }()
     enum Event:String,Codable {
         case checkpoint,launch,permissions,voiceIssue,start,step,activate,delivery,picker,choice,selected
         case lookup,observe,miss,action,applied,receipt,summary,finish,failed,cancelled
@@ -24,10 +29,24 @@ final class OperationLog: @unchecked Sendable {
     private let limit:Int
     private let version=Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "test"
     private let logger=Logger(subsystem:"app.lightcue.mac",category:"operations")
-    init(directory:URL,limit:Int=1024*1024) {
+    init(directory:URL,limit:Int=1024*1024,days:Int=0) {
         self.directory=directory;self.limit=limit
         active=directory.appendingPathComponent("operations.jsonl")
         previous=directory.appendingPathComponent("operations.1.jsonl")
+        if days>0 {
+            let cutoff=Date().addingTimeInterval(-86400*Double(days))
+            let decoder=JSONDecoder();decoder.dateDecodingStrategy = .iso8601
+            for path in [previous,active] {
+                guard let info=try? path.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey]),
+                      info.isRegularFile==true,info.isSymbolicLink==false,let bytes=try? Data(contentsOf:path) else {continue}
+                var filtered=Data()
+                for row in bytes.split(separator:10) {
+                    if let entry=try? decoder.decode(Entry.self,from:Data(row)),entry.time<cutoff {continue}
+                    filtered.append(row);filtered.append(10)
+                }
+                if filtered.count<bytes.count {try? filtered.write(to:path,options:.atomic)}
+            }
+        }
     }
     func write(_ task:UUID,_ event:Event,_ fields:[String:String]=[:]) {
         let entry=Entry(time:Date(),version:version,task:task,event:event,fields:fields)

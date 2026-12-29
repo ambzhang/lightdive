@@ -21,6 +21,7 @@ enum Ear:String,Codable,CaseIterable {
 }
 struct OnlineSettings:Codable,Equatable {
     var enabled=false
+    var tuning:LiveOptions?
     var mode=ModelRoute.openAI
     var ear=Ear.device
     var push=false
@@ -61,7 +62,7 @@ struct OnlineSettings:Codable,Equatable {
         else if p.openAITranscription && p.provider == .responses && [ModelRoute.openAI.base,ModelRoute.openAI.base+"/responses"].contains(p.base.trim.trimmingCharacters(in:CharacterSet(charactersIn:"/"))) {mode = .openAI}
         else if p.base.trim==ModelRoute.deepSeek.base && p.provider == .chat {mode = .deepSeek}
         else {mode=p.provider == .chat ? .compatible:.responses}
-        ear = .device
+        ear = .device;tuning?.video=false;tuning?.optionalSpeech=nil
     }
     // A saved key never follows a change of protocol, host, port or URL path.
     mutating func configure(_ base:String,_ model:String,newKey:String,write:(String,UUID)throws->Void)throws {
@@ -72,8 +73,11 @@ struct OnlineSettings:Codable,Equatable {
         let saved=profiles.first{$0.provider==p.provider && (try? $0.endpoint())==url && $0.id==selected}
         if let saved {p.id=saved.id}
         p.title=mode.rawValue;p.approved=false
-        guard ear == .device || ([Ear.realtime,.live,.batch].contains(ear) && p.openAITranscription) ||
-            (ear == .deep && p.base==ModelRoute.deepSeek.base) else {throw Problem("请选择与连接对应的语音服务。")}
+        let speech=tuning?.optionalSpeech==nil ? p:speechConnection
+        if ear != .live {tuning?.video=false}
+        guard ear == .device || ([Ear.realtime,.live,.batch].contains(ear) && speech?.openAITranscription==true) ||
+            (ear == .deep && speech?.base==ModelRoute.deepSeek.base) else {throw Problem("请选择与连接对应的语音服务。")}
+        if !behavior.proxy.trim.isEmpty && Transport.proxy(behavior.proxy)==nil {throw Problem("代理格式应为 http://主机:端口，不含账号或密码。")}
         guard !newKey.trim.contains(where:{$0.isNewline}) else {throw Problem("密钥包含换行。")}
         guard mode == .subscription || !newKey.trim.isEmpty || p.local || saved != nil else {throw Problem("请填写新连接的 API Key。")}
         if mode != .subscription && !newKey.trim.isEmpty {try write(newKey.trim,p.id)}
@@ -83,6 +87,17 @@ struct OnlineSettings:Codable,Equatable {
 }
 
 struct UsageBook:Codable {
+    var audioSeconds:Double?
+    var videoSeconds:Double?
+    mutating func addLive(_ seconds:Double,video:Bool,config:OnlineSettings,prefs:UserDefaults) {
+        let elapsed=max(0,seconds)
+        if video {videoSeconds=(videoSeconds ?? 0)+elapsed}
+        else {audioSeconds=(audioSeconds ?? 0)+elapsed}
+        let price=video ? config.behavior.videoPerMinute:config.behavior.ratePerMinute
+        let amount=max(0,price)*elapsed/60
+        today+=amount;total+=amount
+        prefs.set(try? JSONEncoder().encode(self),forKey:"online.meter")
+    }
     var day="",today=0.0,total=0.0,input=0,output=0,calls=0
     static func load(_ prefs:UserDefaults)->Self {
         var b=prefs.data(forKey:"online.meter").flatMap{try? JSONDecoder().decode(Self.self,from:$0)} ?? Self()
@@ -183,6 +198,9 @@ struct ConnectionPane:View {
             Picker("响应策略",selection:Binding(get:{draft.backupMode ?? .single},set:{draft.backupMode=$0})) {
                 ForEach(BackupMode.allCases,id:\.self) {v in Text(LocalizedStringKey(v.rawValue)).tag(v)}
             }
+            if draft.backupMode == .delayed {
+                Stepper("补发延迟 \(draft.behavior.hedge) 毫秒",value:$draft.behavior.hedge,in:500...10000,step:250)
+            }
             if (draft.backupMode ?? .single) != .single {
                 Text("可能发送两份相同任务和画面，按最先返回的完整动作执行。两份请求都可能计费。").font(.caption).foregroundStyle(Palette.stop)
             }
@@ -195,7 +213,7 @@ struct ConnectionPane:View {
         VStack(alignment:.leading,spacing:10) {
             Picker("运行方式",selection:Binding(get:{draft.enabled},set:{on in
                 draft.enabled=on;result=""
-                if !on {test?.cancel();key="";draft=pilot.online;draft.enabled=false;save()}
+                if !on {test?.cancel();key="";draft=pilot.online;draft.enabled=false;draft.tuning?.video=false;save()}
             })) {
                 Text("离线").tag(false)
                 Text("在线").tag(true)
@@ -209,7 +227,7 @@ struct ConnectionPane:View {
                     }
                 }
                 Picker("模型服务",selection:Binding(get:{draft.mode},set:{mode in
-                    draft.mode=mode;draft.ear = .device;key="";result=""
+                    draft.mode=mode;draft.ear = .device;draft.tuning?.optionalSpeech=nil;draft.tuning?.video=false;key="";result=""
                     if let p=draft.profiles.first(where:{$0.provider==mode.provider && $0.base==mode.base && !mode.custom}) {load(p)}
                     else {base=mode.base;model=mode.model;draft.selected=nil}
                 })) {ForEach(ModelRoute.allCases,id:\.self){Text(verbatim:$0.rawValue).tag($0)}}
@@ -220,33 +238,39 @@ struct ConnectionPane:View {
                         Button("选择 Codex CLI"){if ChatGPTConnection.choose() {result=NSLocalizedString("已选择",comment:"")}}
                         Button("登录 ChatGPT",action:signIn)
                     }
-                    Text("需要单独安装官方 Codex CLI，登录由它管理。订阅连接使用本机听写。").font(.caption)
+                    Text("需要官方 Codex CLI，语音可使用本机或另选已保存的 API 连接。").font(.caption)
                 } else {SecureField("API Key · 留空沿用当前连接的钥匙串",text:$key)}
+                VoiceOptions(settings:$draft)
                 Picker("听写",selection:$draft.ear) {
                     Text("本机语音").tag(Ear.device)
-                    if draft.mode == .openAI || URL(string:base)?.host=="api.openai.com" {
+                    if draft.tuning?.optionalSpeech==nil ? (draft.mode == .openAI || URL(string:base)?.host=="api.openai.com"):draft.speechConnection?.openAITranscription==true {
                         Text("OpenAI 实时转写").tag(Ear.realtime)
                         Text("OpenAI 分段转写").tag(Ear.batch)
                         Text("GPT Live").tag(Ear.live)
                     }
-                    if draft.mode == .deepSeek {Text("DeepSeek 语音").tag(Ear.deep)}
+                    if draft.tuning?.optionalSpeech==nil ? draft.mode == .deepSeek:draft.speechConnection?.base==ModelRoute.deepSeek.base {Text("DeepSeek 语音").tag(Ear.deep)}
                 }
-                if draft.ear == .live {Text("GPT Live 在聆听期间持续上传麦克风音频。").font(.caption).foregroundStyle(Palette.stop)}
+                LiveControls(settings:$draft)
                 Text("在线任务会把指令、对话上下文、偏好和任务窗口截图发给所选服务。云端听写还会上传语音。OpenAI 实时转写使用手动热词，可能产生费用。").font(.caption).foregroundStyle(Palette.low)
                 DisclosureGroup("执行与费用") {
                     VStack(alignment:.leading,spacing:8) {
                         if draft.mode == .openAI {Toggle("优先处理（可能额外收费）",isOn:$draft.quick)}
                         controls
+                        TextField("HTTP 代理地址（留空跟随系统）",text:$draft.behavior.proxy)
+                        if !draft.behavior.proxy.trim.isEmpty {Text("代理用于 API 请求。实时媒体使用 WebRTC 直连，Codex CLI 使用自身设置。").font(.caption)}
+                        VisualControls(options:$draft.behavior)
                         Toggle("精细目标放大复核",isOn:$draft.detail)
                         Toggle("请模型在发送、删除或付款前询问",isOn:$draft.ask)
-                        Toggle("在本机保留七天在线问答，供回顾时使用",isOn:$draft.remember)
+                        Toggle("在本机保存问答以供回顾",isOn:$draft.remember)
+                        if draft.remember {Stepper("保留 \(draft.behavior.historyDays) 天",value:$draft.behavior.historyDays,in:1...90)}
                         Button("清除问答和画面记录"){pilot.forgetOnline()}
                         TextField("长期偏好",text:$draft.preference,axis:.vertical).lineLimit(1...4)
                         let b=UsageBook.load(.standard)
                         Text(verbatim:"\(b.calls) · ↑ \(b.input) / ↓ \(b.output) tokens · "+String(format:"$%.4f / $%.4f",b.today,b.total)).font(.caption)
                         HStack {TextField("输入单价",value:$draft.priceIn,format:.number);TextField("输出单价",value:$draft.priceOut,format:.number)}
                         HStack {TextField("每日预算",value:$draft.dayCap,format:.number);TextField("累计预算",value:$draft.totalCap,format:.number)}
-                        Text("美元 / 百万 token，预算填 0 不限。按服务返回的用量估算，不含听写。").font(.caption)
+                        Text(verbatim:String(format:"GPT Live · %.1f min / %.1f min 🎥",(b.audioSeconds ?? 0)/60,(b.videoSeconds ?? 0)/60)).font(.caption)
+                        Text("美元 / 百万 token，预算填 0 不限。含 GPT Live 估算，不含其他听写。").font(.caption)
                     }.padding(.top,8)
                 }
                 HStack {
@@ -272,7 +296,18 @@ struct ConnectionPane:View {
                         if !microphone.isEmpty && !inputs.contains(where:{$0.uniqueID==microphone}) {Text("设备未连接").tag(microphone)}
                     }
                     Button("重新检测麦克风"){inputs=AudioInput.microphones}
-                    Text("在线任务按 ⌃⌥⇧F9 暂停或继续，按 ⌃⌥⇧回车确认。").font(.caption)
+                    if draft.enabled {
+                        Picker("暂停或继续任务",selection:$draft.behavior.pauseKey) {
+                            Text(verbatim:"⌃⌥⇧ F9").tag(101)
+                            Text(verbatim:"⌃⌥⇧ F10").tag(109)
+                            Text(verbatim:"⌃⌥⇧ P").tag(35)
+                        }
+                        Picker("确认当前步骤",selection:$draft.behavior.acceptKey) {
+                            Text(verbatim:"⌃⌥⇧ ↩").tag(36)
+                            Text(verbatim:"⌃⌥⇧ Y").tag(16)
+                            Text(verbatim:"⌃⌥⇧ F11").tag(103)
+                        }
+                    }
                 }.onAppear{inputs=AudioInput.microphones}
             }
             if !result.isEmpty {Text(verbatim:result).font(.caption).textSelection(.enabled)}

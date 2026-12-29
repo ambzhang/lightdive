@@ -15,7 +15,10 @@ extension ImageCodec {
 struct SettingsPane:View {
     @ObservedObject var session:Pilot
     let close:()->Void
+    @AppStorage("displayLanguage") private var language=""
     @AppStorage("readAloud") private var read=false
+    @AppStorage("logRetentionDays") private var logDays=0
+    @AppStorage("logBudgetMB") private var logMB=2
     @State private var screen=Access.screen
     @State private var ax=Access.control
     @State private var voice=Voice.mic
@@ -75,6 +78,14 @@ struct SettingsPane:View {
                         permission("macwindow","屏幕录制","识别窗口内容",screen){Access.requestScreen()}
                     }.padding(.horizontal,14).padding(.vertical,10).background(Palette.layer,in:RoundedRectangle(cornerRadius:13))
                     if SpeechPack.location==nil {Label("离线语音包缺失",systemImage:"waveform").foregroundStyle(Palette.stop)}
+                    Picker("界面语言（重启生效）",selection:$language) {
+                        Text("跟随系统").tag("")
+                        Text(verbatim:"简体中文").tag("zh-Hans")
+                        Text(verbatim:"English").tag("en")
+                    }.onChange(of:language) {_,language in
+                        if language.isEmpty {UserDefaults.standard.removeObject(forKey:"AppleLanguages")}
+                        else {UserDefaults.standard.set([language],forKey:"AppleLanguages")}
+                    }
                     Toggle("朗读操作结果",isOn:$read).toggleStyle(.switch).controlSize(.small).tint(Palette.mint)
                     Divider()
                     HStack(spacing:10) {
@@ -96,6 +107,13 @@ struct SettingsPane:View {
                             Text("⌃⌥ M   聆听或暂停       ⌃⌥ .   停止任务").foregroundStyle(Palette.low)
                             if !session.shortcutOK {Text("快捷键被占用，可从菜单栏操作。").foregroundStyle(Palette.stop)}
                         }.frame(maxWidth:.infinity,alignment:.leading).padding(.top,12)
+                    }
+                    DisclosureGroup("本机日志（重启生效）") {
+                        VStack(alignment:.leading,spacing:7) {
+                            Stepper("最多保留 \(logDays) 天，0 不限",value:$logDays,in:0...365)
+                            Stepper("日志总量约 \(logMB) MB",value:$logMB,in:2...200,step:2)
+                            Text("只记录执行阶段和结果，不写入语音、消息或画面。").font(.caption)
+                        }
                     }
                     if history {recent}
                     else {

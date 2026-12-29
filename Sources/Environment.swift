@@ -205,6 +205,7 @@ extension Device {
     func showSettings(_ page:SystemPage) throws {
         guard NSWorkspace.shared.open(page.url) else {throw Problem("未能打开系统设置中的「"+page.title+"」。")}
     }
+    var imageQuality=0.73
     private let capture=Capture()
     private(set) lazy var feed:WindowFeed?=WindowFeed(capture)
     private let ink=Ink()
@@ -219,7 +220,7 @@ extension Device {
     func valid(_ s:Scene)->Bool {Desktop.valid(s)}
     func name(_ p:CGPoint)->String {Controls.elementName(at:p)}
     func warmup() async {await capture.warmup()}
-    func grab(_ s:Scene,maxEdge:Int) async throws->Data {try await capture.grab(s,maxEdge:maxEdge)}
+    func grab(_ s:Scene,maxEdge:Int) async throws->Data {try await capture.grab(s,maxEdge:maxEdge,quality:imageQuality)}
     func perform(_ a:Action,in s:Scene) async throws {
         if a.action == .open,let name=a.value {
             try a.validate()

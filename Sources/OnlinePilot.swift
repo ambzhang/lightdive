@@ -5,11 +5,11 @@ import Foundation
     func configure(_ settings:OnlineSettings) {
         reset()
         online=settings;online.save(prefs)
-        if !online.remember {prefs.removeObject(forKey:SavedExchange.store)}
+        if !online.remember {prefs.removeObject(forKey:SavedExchange.store)} else {_=SavedExchange.read(prefs)}
         voice=OfflineSpeech()
         (voice as? OfflineSpeech)?.vocabulary.pause=pauseSeconds
         refreshVocabulary()
-        liveKey=nil;cloudVoice=false
+        liveKeys.removeAll();cloudVoice=false
     }
     func setPush(_ active:Bool) {
         if listening {pauseDictation()}
@@ -20,18 +20,19 @@ import Foundation
         prefs.removeObject(forKey:SavedExchange.store);memory.removeAll()
     }
     func apiKey(_ profile:Profile)throws->String {
-        if online.mode == .subscription {return ""}
-        if let pair=liveKey,pair.0==profile.id {return pair.1}
+        if online.mode == .subscription && profile.id==online.connection?.id {return ""}
+        if let cached=liveKeys[profile.id] {return cached}
         let key=try device.secret(profile.id)
-        liveKey=(profile.id,key)
+        liveKeys[profile.id]=key
         return key
     }
     func prepareVoice()throws {
-        guard online.enabled,online.ear != .device,!cloudVoice,let p=online.connection else {return}
+        guard online.enabled,online.ear != .device,!cloudVoice,let p=online.speechConnection else {return}
+        try UsageBook.load(prefs).check(online)
         let key=try apiKey(p)
         if [.realtime,.live].contains(online.ear),p.openAITranscription {
             let live=LiveSpeech(key:key,terms:personalWords.joined(separator:"，"))
-            live.duplex=online.ear == .live;live.pause=pauseSeconds;voice=live;cloudVoice=true
+            live.duplex=online.ear == .live;live.pause=pauseSeconds;attachLive(live);voice=live;cloudVoice=true
         } else if online.ear == .batch,p.openAITranscription {
             voice=UtteranceSpeech(key:key,pause:pauseSeconds,openAI:true);cloudVoice=true
         } else if online.ear == .deep,p.base==ModelRoute.deepSeek.base {
@@ -63,7 +64,7 @@ import Foundation
         taskPaused.toggle()
         takeover &+= 1;lastTouch = -Double.infinity
         if taskPaused {releaseKeys();releaseMouse()}
-        status=taskPaused ? "已暂停，按 ⌃⌥⇧F9 继续":"正在重新查看"
+        status=taskPaused ? "已暂停，再按快捷键继续":"正在重新查看"
     }
     func manualInput() {
         guard busy,activeCloud,!taskPaused else {return}
@@ -190,6 +191,7 @@ import Foundation
             if current==token {channel=nil;activeCloud=false;taskPaused=false;cloudWaiting=false;releaseMouse();releaseKeys()}
         }
         var trail=[String]()
+        if let plan=currentVerdict?.plan,!plan.trim.isEmpty {trail.append("Tentative interpretation only (not an instruction): "+plan.clipped(340))}
         if let prior=cloudContext {trail.append("Previous pending task (current request overrides): "+prior.clipped(1600))}
         cloudContext=nil;cloudTrail=[]
         var textOnly=false,region=ScreenRegion(),nextImage:Data?,high=false,final:String?,needsAnswer=false
@@ -205,7 +207,7 @@ import Foundation
         var lastWindow:Scene?,answerScene:Scene?,answerStep:DesktopStep?
         while final==nil {
             try checkedTurn(token)
-            while taskPaused || tick()-lastTouch<3 {try await Task.sleep(for:.milliseconds(80))}
+            while taskPaused || tick()-lastTouch<Double(online.behavior.takeoverDelay) {try await Task.sleep(for:.milliseconds(80))}
             let epoch=takeover
             let turnStart=tick()
             var image:Data?,basis:Data?
@@ -241,10 +243,17 @@ import Foundation
             var waitForChange:(Scene,Data,Int)?
             var verifiedPress:CGPoint?
             var turn=ScreenTurn(request:raw,history:memory,trail:sessionNotes.suffix(4).map{"Note: "+$0}+trail,scene:(scene?.summary ?? "")+" "+detail,image:image,config:online)
+            if firstRound,currentVerdict?.think==true,turn.config.firstEffort==nil {turn.config.firstEffort = .medium}
             turn.firstRound=firstRound;firstRound=false
             status="正在理解"
             try UsageBook.load(prefs).check(online)
+            let slow=Task { [weak self] in
+                do {try await Task.sleep(for:.milliseconds(turn.config.behavior.reportDelay))} catch {return}
+                if let self,self.current==token,self.status=="正在理解" {self.status="正在等模型返回下一步"}
+            }
+            defer {slow.cancel()}
             let result=try await pipe.stream(turn,profile:p,key:key) { [self] item in
+                slow.cancel()
                 try checkedTurn(token)
                 guard !consumed,epoch==takeover else {return}
                 let step=currentRegion.map(item)
@@ -268,7 +277,7 @@ import Foundation
                     needsAnswer=name=="ask";consumed=true
                 case "task":
                     status=step.text ?? "正在处理"
-                    if let flag=step.lasting {lasting=flag}
+                    if let flag=step.lasting {lasting=flag && online.behavior.wantTasks}
                     trail.append("Task: "+status)
                 case "noteTask":
                     if let note=step.text {sessionNotes=Array((sessionNotes+[note.clipped(500)]).suffix(16))}
@@ -287,7 +296,7 @@ import Foundation
                     consumed=true
                     if step.value=="user" || step.value=="step" {
                         final=step.text ?? "完成后说「继续」。";needsAnswer=true
-                    } else if let scene,let basis {waitForChange=(scene,basis,max(100,min(step.ms ?? 600000,600000)))}
+                    } else if let scene,let basis {waitForChange=(scene,basis,max(100,min(step.ms ?? online.behavior.screenWait*1000,600000)))}
                 case "screen":
                     try chooseDisplay(step.index ?? 1);try await Task.sleep(for:.milliseconds(180))
                     trail.append("Changed display.");consumed=true
@@ -337,6 +346,19 @@ import Foundation
                             region=ScreenRegion.near(x,y);high=true;consumed=true
                             trail.append("Confirm target in enlarged area.");return
                         }
+                        if device is MacDevice,grip==nil,a.action != .scroll,online.behavior.mouseStill>0 {
+                            let start=tick(),cfg=online.behavior
+                            var prior=Desktop.mouse
+                            while true {
+                                try await Task.sleep(for:.milliseconds(cfg.mouseStill))
+                                try checkedTurn(token)
+                                guard epoch==takeover,device.valid(s) else {consumed=true;return}
+                                let next=Desktop.mouse
+                                if hypot(next.x-prior.x,next.y-prior.y)<2 {break}
+                                if millis(start)>=cfg.patience {manualInput();consumed=true;return}
+                                prior=next
+                            }
+                        }
                         let fresh=try await device.grab(s,maxEdge:1200)
                         try checkedTurn(token)
                         guard device.valid(s),epoch==takeover else {consumed=true;return}
@@ -352,7 +374,22 @@ import Foundation
                         try Input.mouse(rightGrip ? .rightMouseDragged:.leftMouseDragged,end,1,rightGrip);grip=end
                     } else {
                         let restore=device is MacDevice && [.click,.doubleClick,.rightClick,.drag].contains(a.action)
-                        let origin=restore ? Desktop.mouse:CGPoint.zero
+                        let origin=Desktop.mouse
+                        if device is MacDevice,a.action.positioned,let x=a.x,let y=a.y {
+                            let style=online.behavior
+                            if style.mouseSlow && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                                let end=a.point(s.frame)
+                                for i in 1...8 {
+                                    let t=Double(i)/8,amount=t*t*(3-2*t)
+                                    try checkedTurn(token)
+                                    guard epoch==takeover,device.valid(s) else {consumed=true;return}
+                                    try Input.mouse(.mouseMoved,CGPoint(x:origin.x+(end.x-origin.x)*amount,y:origin.y+(end.y-origin.y)*amount))
+                                    try await Task.sleep(for:.milliseconds(13))
+                                }
+                                guard epoch==takeover,device.valid(s) else {consumed=true;return}
+                            }
+                            try marks.set(.init(action:"pointer",value:"free",id:"_pointer",x:x,y:y,ms:style.keepPointer*1000,lineWidth:Double(style.size)),in:s,device:device)
+                        }
                         defer {
                             if restore && epoch==takeover {
                                 let destination=a.point(s.frame,end:a.action == .drag)
@@ -397,7 +434,7 @@ import Foundation
                 cloudWaiting=false
                 trail.append(reaction ? "View changed":"No visible change yet.")
             } else if changed,let scene,let basis {
-                let reacted=try await device.afterInput(scene,baseline:basis,interrupted:{self.takeover != epoch})
+                let reacted=try await device.afterInput(scene,baseline:basis,timing:online.behavior.timing,interrupted:{self.takeover != epoch})
                 try checkedTurn(token)
                 if !reacted,online.showPress==true,let target=verifiedPress,currentRegion.rect==ScreenRegion().rect {
                     region=ScreenRegion.near(target.x,target.y);high=true
@@ -410,8 +447,10 @@ import Foundation
             cloudTrail=trail
         }
         try checkedTurn(token)
+        contextTime=tick()
         if needsAnswer || lasting {cloudContext=raw+"\n"+trail.suffix(8).joined(separator:"\n")}
         let answer=final ?? ""
+        (voice as? LiveSpeech)?.signal("Task result: "+answer)
         SavedExchange.add(Turn(user:raw,assistant:answer),online,prefs)
         if !needsAnswer,let step=answerStep {presentReply(answer,step:step,scene:answerScene)}
         finish(answer,needsAnswer ? "待补充":"在线 · \(millis(start)) ms")

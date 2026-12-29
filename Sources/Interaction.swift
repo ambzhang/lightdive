@@ -228,11 +228,11 @@ extension SpeakKey {
             pilot.push(held);return
         }
         if event.type != .keyDown {return}
-        if event.keyCode==kVK_Return,pilot.pending != nil,!event.isARepeat,
+        if Int(event.keyCode)==pilot.online.behavior.acceptKey,pilot.pending != nil,!event.isARepeat,
            event.modifierFlags.intersection([.control,.option,.command,.shift]) == [.control,.option,.shift] {
             pilot.decide(true);return
         }
-        if event.keyCode==kVK_F9,event.modifierFlags.intersection([.control,.option,.command,.shift]) == [.control,.option,.shift] {
+        if Int(event.keyCode)==pilot.online.behavior.pauseKey,event.modifierFlags.intersection([.control,.option,.command,.shift]) == [.control,.option,.shift] {
             if !event.isARepeat {pilot.toggleTaskPause()}
             return
         }
@@ -247,7 +247,7 @@ extension SpeakKey {
                   cg.getIntegerValueField(.eventSourceUnixProcessID) != Int64(Desktop.myPID) else {return}
             MainActor.assumeIsolated {
                 if pilot?.online.push==true,(pilot?.online.speakKey ?? .f8).held(event) != nil {return}
-                if event.type == .keyDown,event.keyCode==kVK_F9,event.modifierFlags.contains([.control,.option,.shift]) {return}
+                if event.type == .keyDown,let pilot,[pilot.online.behavior.pauseKey,pilot.online.behavior.acceptKey].contains(Int(event.keyCode)),event.modifierFlags.contains([.control,.option,.shift]) {return}
                 pilot?.manualInput()
             }
         }) {monitors.append(manual)}

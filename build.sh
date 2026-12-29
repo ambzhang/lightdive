@@ -8,11 +8,16 @@ if [[ ! -f Resources/LightCue.icns || Tools/Icon.swift -nt Resources/LightCue.ic
     iconutil -c icns .build/LightCue.iconset -o Resources/LightCue.icns
 fi
 plutil -lint Resources/Info.plist
+bash Tools/build-live.sh
 source Tools/speech-flags.sh
 bash Tools/compiler.sh "${speech_flags[@]}" -Xlinker -rpath -Xlinker @executable_path/../Frameworks -parse-as-library -whole-module-optimization -O Sources/*.swift -o .build/lightdive
 app=lightdive.app/Contents
 mkdir -p "$app/MacOS" "$app/Resources"
 mkdir -p "$app/Frameworks" "$app/Resources/Licenses"
+mkdir -p "$app/Helpers"
+install -m 755 .build/LightdivePeer "$app/Helpers/LightdivePeer"
+codesign --force --sign - --timestamp=none "$app/Helpers/LightdivePeer"
+cp .build/live-licenses/* "$app/Resources/Licenses/"
 for lib in Vendor/Sherpa/*.dylib; do
     dest="$app/Frameworks/$(basename "$lib")"
     install -m 755 "$lib" "$dest"

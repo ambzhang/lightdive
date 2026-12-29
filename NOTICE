@@ -6,6 +6,8 @@ The sherpa-onnx C header is copyright 2023 Xiaomi Corporation.
 Third-party components retain their own copyright and license notices.
 See THIRD_PARTY.md and the individual license files under Vendor/.
 
-The online workflow and visual feedback design in 0.7.0 draw inspiration
+The online workflow and visual feedback design in 0.7 and 0.8 draw inspiration
 from SayHand by Lenfaa, https://github.com/Lenfaa/SayHand (MIT).
-Lightdive implements the macOS runtime in Swift.
+Lightdive implements the macOS runtime in Swift with a Go WebRTC helper.
+The app includes Pion WebRTC, Opus and the Go runtime. Their notices
+are installed under Contents/Resources/Licenses.

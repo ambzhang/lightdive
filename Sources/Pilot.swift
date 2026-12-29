@@ -140,6 +140,10 @@ struct Confirmation {
     let device:any Device
     var voice:any SpeechInput
     @Published var online=OnlineSettings()
+    @Published var videoActive=false
+    let intent=SpokenIntent()
+    var currentVerdict:VoiceVerdict?
+    var contextTime = -Double.infinity
     let archive=ScreenMemory()
     let marks=SessionMarks()
     var takeover=0
@@ -154,7 +158,7 @@ struct Confirmation {
     var cloudVoice=false
     var grip:CGPoint?
     var rightGrip=false
-    var liveKey:(UUID,String)?
+    var liveKeys=[UUID:String]()
     var channel:ModelChannel?
     var sessionNotes=[String]()
     var current = UUID()
@@ -233,7 +237,7 @@ struct Confirmation {
         focus += 1
     }
     private func cancelExecution(keepMarks:Bool=false) {
-        channel?.close();channel=nil;activeCloud=false;cloudWaiting=false
+        intent.reset();channel?.close();channel=nil;activeCloud=false;cloudWaiting=false
         releaseMouse();releaseKeys();if !keepMarks {marks.clear()};floatingReply=false;taskPaused=false
         device.feed?.stop()
         cancelPreparation();lastVision=nil
@@ -253,7 +257,7 @@ struct Confirmation {
         dialogue.awaitingBody=false
         wantsVoice=false;resumeTask?.cancel();voiceIssue=nil
         pushFinish?.cancel();pushDown=false;queuedRevision=nil
-        liveKey=nil
+        liveKeys.removeAll()
         cancelExecution(keepMarks:keepMarks);stopInput()
         if !silent {status="已停止";error=false;dialogue.draft=nil;cloudContext=nil}
         if uncertain {reply="已尝试发送，结果尚未核实。为避免重复，不会重发。";draft=""}
@@ -341,7 +345,8 @@ struct Confirmation {
                             self.status="听取更正"
                         }
                         if !self.busy && !self.dialogue.awaitingBody && self.followUp==nil {
-                            self.preview(text)
+                            if self.online.judge {self.intent.warm(text,pilot:self)}
+                            else {self.preview(text)}
                         }
                     }
                     if self.busy,let pending=self.dialogue.draft,!self.dialogue.attempted,
@@ -376,12 +381,13 @@ struct Confirmation {
     }
     func stopInput() {
         if !busy {cancelPreparation()}
-        speechToken=UUID();endTask?.cancel();endTask=nil
+        intent.reset();speechToken=UUID();endTask?.cancel();endTask=nil
         listening=false;micLive=false;meter.reset();voice.stop()
     }
     func endVoice(_ message:String?) {
         guard listening else {return}
         let command=draft.trim
+        let verdict=(voice as? LiveSpeech)?.verdict
         speechToken=UUID();endTask?.cancel();endTask=nil
         listening=false;draft=""
         if let message {
@@ -424,6 +430,13 @@ struct Confirmation {
             else {trace(.choice,["result":"unresolved"]);status="请说第 1 到第 \(choices.count) 个"}
             return
         }
+        if online.judge {
+            let engaged=busy || dialogue.awaitingBody || followUp != nil ||
+                (cloudContext != nil && (online.behavior.taskTalk==0 || tick()-contextTime<Double(online.behavior.taskTalk)))
+            intent.receive(command,native:verdict,pilot:self,engaged:engaged){ [weak self] text in self?.dispatchVoice(text) }
+        } else {dispatchVoice(command)}
+    }
+    private func dispatchVoice(_ command:String) {
         if busy {
             waiting.append(command)
             trace(.step,["queueDepth":String(waiting.count)])
@@ -456,6 +469,10 @@ struct Confirmation {
     }
     private func execute(_ command:String,source:String="keyboard") {
         let token = UUID()
+        currentVerdict=source=="keyboard" ? nil:intent.take(command)
+        if online.enabled,online.behavior.taskSeconds>0,tick()-contextTime>Double(online.behavior.taskSeconds),contextTime.isFinite {
+            cloudContext=nil;sessionNotes=[]
+        }
         previewJob?.cancel();previewJob=nil
         let first=source=="voice" && opening && lead != nil && lead==openingClause(command)
         let prepared=first ? leadWork:nil
@@ -470,6 +487,9 @@ struct Confirmation {
         historyAtStart=history.first?.id
         trace(.start,["source":source,"parent":parent,"session":launchID.uuidString])
         typing=false;releaseKeyboard();dispatched=false
+        device.feed?.maxFPS=Int32(online.enabled ? min(60,max(1,online.behavior.captureFPS)):30)
+        (device as? MacDevice)?.imageQuality=online.enabled ? min(0.95,max(0.35,Double(online.behavior.jpegQuality)/100)):0.73
+        marks.strokeMS=online.enabled ? online.behavior.stroke:60
         device.feed?.archive=online.enabled && online.film==false ? nil:archive
         prompt=command;reply="";floatingReply=false;busy=true;status="准备中";error=false;device.clear()
         work=Task {
@@ -521,7 +541,7 @@ struct Confirmation {
             device.feed?.stop()
             busy=false;work=nil;dispatched=false;remaining=[];missedControl=nil;progress=nil
             if !waiting.isEmpty {execute(waiting.removeFirst(),source:"queue");return}
-            if listening,!draft.isEmpty,!dialogue.awaitingBody,followUp==nil {preview(draft)}
+            if listening,!draft.isEmpty,!dialogue.awaitingBody,followUp==nil,!online.judge {preview(draft)}
             settle()
         }
     }

@@ -4,7 +4,7 @@
 
 Control your Mac by voice. By default Lightdive transcribes speech, finds a window and locates controls on your device. When several buttons match, say “second” or click a numbered option. Say “stop” to interrupt a running task.
 
-**0.7.0 development build** · macOS 14 or later · Intel x86_64 · Swift / AppKit / SwiftUI
+**0.8.0 development build** · macOS 14 or later · Intel x86_64 · Swift / AppKit / SwiftUI
 
 ![Lightdive walkthrough showing a spoken command, numbered choices, the click result and the double-Esc shortcut](docs/guide-en.gif)
 
@@ -18,6 +18,16 @@ The Intel application bundle includes bilingual speech and a local Qwen model. F
 | DeepSeek | API key and a model supporting vision and tools | On device, DeepSeek speech |
 | ChatGPT · Codex CLI | Select the official CLI executable and sign in with ChatGPT in a browser | On device |
 | Custom Responses / Chat Completions | Compatible base URL, model ID and key. Loopback servers can use HTTP | On device |
+
+### Talk while sharing a display
+
+Under **Settings → Online**, choose an OpenAI speech connection with GPT Live access, then select **GPT Live** for dictation. Turn on **Share screen continuously**, pick a display and choose **Save and enable**. Video starts off. You can choose different providers for speech and vision.
+
+<p align="center"><img src="docs/live-en.png" alt="Lightdive settings showing continuous screen sharing and cloud voice intent detection" width="484"></p>
+
+- A red camera on the waveform indicates that the selected display and microphone audio are going to OpenAI while listening. Notifications and other apps can appear. Right-click and select **Stop screen sharing** to keep voice only. Press Esc twice to stop both.
+- **Cloud voice intent detection** checks whether you are addressing the assistant, have finished speaking and need a plan. Try saying “Open”, pause and add “Notes”. Incomplete phrases wait up to four more seconds by default. Push-to-talk and pending answers can proceed directly.
+- With local dictation, intent detection shares text. The visual task model can still receive window images during execution. See [data flow and costs](docs/online.md#english).
 
 Dictation stays on the Mac by default. **Save and test sample** sends a generated red circle and a color question and reports the answer and time. The sample test accesses no desktop images and executes no model actions. Check that the model identifies a red circle. Provider charges can apply.
 
@@ -86,7 +96,7 @@ For page navigation, Lightdive compares the request with current window labels. 
 
 ## Build on an Intel Mac
 
-Install Xcode Command Line Tools, Python 3 and Git. The initial dependency setup uses the network. Model weights and precompiled libraries are excluded from this repository.
+Install Xcode Command Line Tools, Go 1.22 or later, Python 3 and Git. The build verifies and compiles Opus, then creates a standalone WebRTC helper. The installed app requires neither Go nor Python. The initial dependency setup uses the network. Model weights and precompiled libraries are excluded from this repository.
 
 1. Download and extract [X-ASR](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-x-asr-160ms-streaming-zipformer-transducer-zh-en-punct-int8-2026-06-05.tar.bz2) under `~/Models`, keeping the directory name. It should contain `encoder.int8.onnx`, `decoder.onnx`, `joiner.int8.onnx` and `tokens.txt`.
 2. Download a single-file quantization of [Qwen2.5-1.5B-Instruct GGUF](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF), such as Q4_K_M. Save it as `~/Models/Qwen.gguf` or adjust the environment variable below.
@@ -128,7 +138,7 @@ Targeted clicks use Apple's undocumented `CGEventSetWindowLocation` interface. B
 
 ## Privacy and real actions
 
-Offline mode processes speech, OCR and intent locally. Online mode sends the task, conversation context, preferences and task window images to your provider. Cloud dictation sends audio. GPT Live continuously sends microphone audio while listening. Web searches, messages and other actions can still use the target app’s network connection. Speech recognition can make mistakes. Commands may send messages or delete content immediately. Stopping a task does not undo completed actions.
+Offline mode processes speech, OCR and intent locally. Online mode sends the task, conversation context, preferences and task window images to your provider. Cloud dictation sends audio. GPT Live continuously sends microphone audio while listening, along with a full display when screen sharing is enabled. Web searches, messages and other actions can still use the target app’s network connection. Speech recognition can make mistakes. Commands may send messages or delete content immediately. Stopping a task does not undo completed actions.
 
 Local logs in `~/Library/Logs/LightCue/` contain step metadata, app identifiers, match counts and timings. Keep personal logs, account details and chat screenshots out of public issues.
 

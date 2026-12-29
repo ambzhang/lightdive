@@ -37,6 +37,7 @@ import Foundation
     try expect((follow["reasoning"] as? [String:String])?["effort"] != "high","subsequent steps use their own setting")
     let sample=try LiveWire.continuousSetup()
     try expect(sample.contains("session.start") && sample.contains("gpt-live-1.2"),"Live session setup")
+    try await checkVideoAndVoice(opts:opts,profile:old,prefs:prefs)
     var plan=ModelOutput()
     let deltas=[#"{"steps":[{"action":"done","#,#""text":"ok"}]}"#]
     var released=[DesktopStep]()
@@ -176,6 +177,25 @@ import Foundation
             while !ready() && tick()-start<7 {try await Task.sleep(for:.milliseconds(10))}
             try expect(ready(),"mock timed out "+pilot.status+" "+pilot.reply)
         }
+        pilot.online.behavior.intent=true
+        pilot.online.behavior.ahead=true
+        var delivered=[String]()
+        func say(_ text:String) {
+            pilot.intent.receive(text,native:nil,pilot:pilot,engaged:false){delivered.append($0)}
+        }
+        pilot.intent.warm("background",pilot:pilot)
+        say("background")
+        say("look")
+        try await until{pilot.intent.isPending || !delivered.isEmpty}
+        try expect(delivered.isEmpty && d.events.isEmpty,"ambient speech never performs an action")
+        say("here")
+        try await until{!delivered.isEmpty}
+        try expect(delivered==["look here"] && pilot.intent.take("look here")?.plan=="test only","join through classifier")
+        say("slow")
+        pilot.intent.reset()
+        try await Task.sleep(for:.milliseconds(180))
+        try expect(delivered==["look here"],"stale classifier cannot dispatch")
+        pilot.online=config
         d.reset()
         pilot.draft="当前页面演练";pilot.submit()
         try await until{d.events.contains(.click) || !pilot.busy}
@@ -224,4 +244,67 @@ import Foundation
         try expect(!pilot.busy && d.actions.isEmpty && !OnlineSettings.load(prefs).enabled,"cancellation on switching offline")
     }
     print("PASS loopback model > desktop > observation > receipt for Chat and Responses")
+}
+
+@MainActor private func checkVideoAndVoice(opts:OnlineSettings,profile:Profile,prefs:UserDefaults) async throws {
+    typealias Obj=[String:Any]
+    var v=opts
+    v.enabled=false;v.ear = .live;v.behavior.video=true;v.behavior.optionalSpeech=profile.id
+    try expect(!v.sendsVideo && !v.judge,"offline excludes prior sharing flags")
+    v.enabled=true
+    try expect(v.sendsVideo && v.judge && v.speechConnection?.id != v.connection?.id,"separate speech and vision profiles")
+    v.push=true
+    try expect(!v.judge,"hold-to-talk bypass")
+    v.save(prefs)
+    try expect(OnlineSettings.load(prefs)==v,"persist live settings")
+    prefs.removeObject(forKey:OnlineSettings.storage)
+    let request=try LiveSignal.request("sample",key:"local",options:v.behavior,apps:["sample-app"])
+    let body=try JSONSerialization.jsonObject(with:request.httpBody!) as! Obj
+    let session=body["session"] as! Obj
+    let wire=String(decoding:request.httpBody!,as:UTF8.self)
+    try expect(request.httpMethod=="POST" && request.url?.host=="api.openai.com" && (body["transport"] as? [String:String])?["type"]=="webrtc","webrtc setup")
+    try expect(session["store"] as? Bool==false && session["audio"]==nil && !wire.contains("sample-app"),"no PCM or app list unless selected")
+    try expect(wire.contains("addressed") && wire.contains("actionable") && wire.contains("how"),"decision predicates")
+    v.behavior.openApps=true
+    let configured=try LiveWire.json(LiveSignal.session(v.behavior,apps:["sample-app"]))
+    try expect(configured.contains("open_app") && configured.contains("sample-app"),"optional app prediction")
+    let answer="v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 102\r\na=recvonly\r\na=rtpmap:102 H264/90000\r\n"
+    try expect(LiveMedia.acceptsVideo(answer) && !LiveMedia.acceptsVideo(answer.replacingOccurrences(of:"9 UDP",with:"0 UDP")),"rejected track")
+    try expect(!LiveMedia.acceptsVideo(answer.replacingOccurrences(of:"recvonly",with:"sendonly")),"wrong direction")
+    let rows:[Obj]=[["name":"addressed","probability":0.8],["name":"actionable","probability":0.9],
+              ["name":"how","choice":"think"],["name":"open_app","choice":"Sample","probabilities":[["value":"Sample","probability":0.91] as Obj]]]
+    let event:Obj=["type":"decision.event","event":["decision":["answers":rows]]]
+    let ready=VoiceVerdict.decision(event)
+    try expect(ready?.think==true && ready?.app=="Sample" && ready?.confidence==0.91,"live planner decision")
+    let low=VoiceVerdict(addressed:0.05,actionable:1)
+    let partial=VoiceVerdict(addressed:1,actionable:0.25)
+    try expect(low.evaluate(v.behavior,engaged:false,held:false) == .ambient,"ambient")
+    try expect(partial.evaluate(v.behavior,engaged:false,held:false) == .unfinished,"incomplete")
+    try expect(low.evaluate(v.behavior,engaged:true,held:false) == .ready && low.evaluate(v.behavior,engaged:false,held:true) == .ready,"follow-up")
+    try expect(SpokenIntent.join("帮我打开","备忘录")=="帮我打开备忘录" && SpokenIntent.join("open","notes")=="open notes","continuation")
+    try expect(SpokenIntent.join("打开","打开应用")=="打开应用" && SpokenIntent.join("找日历","不对，改成第二个")=="不对，改成第二个","overlap and revision")
+    try expect(SpokenIntent.parse(#"{"addressed":1.1,"actionable":1,"think":true}"#)==nil,"ignore invalid probabilities")
+    let voice=LiveSpeech(key:"",terms:"")
+    voice.liveEvent(["type":"session.input_transcript.delta","delta":"test","end_ms":200])
+    voice.liveEvent(event)
+    var stale=event;stale["end_ms"]=100
+    voice.liveEvent(["type":"session.input_transcript.delta","delta":" more","end_ms":250])
+    voice.liveEvent(stale)
+    try expect(voice.verdict==nil,"older verdict does not affect new text")
+    voice.stop()
+    var book=UsageBook.load(prefs)
+    book.addLive(60,video:true,config:v,prefs:prefs)
+    try expect(abs(book.today-v.behavior.videoPerMinute)<0.0001 && UsageBook.load(prefs).videoSeconds==60,"live meter")
+    prefs.removeObject(forKey:"online.meter")
+    v.behavior.extraScreens=true
+    for kind in [Provider.responses,.chat] {
+        let turn=ScreenTurn(request:"test",history:[],trail:[],scene:"",image:try ImageCodec.sample(),config:v)
+        var fixture=Profile(kind);fixture.model="fixture"
+        let packet=try turn.wire(fixture,key:"sample")
+        let obj=try JSONSerialization.jsonObject(with:packet.httpBody!) as! Obj
+        let records=obj[kind == .responses ? "input":"messages"] as! [Obj]
+        try expect((records.last?["content"] as? [Obj])?.count==4,"extra views for both protocols")
+    }
+    try expect(Transport.proxy("http://localhost:0800") != nil && Transport.proxy("http://user@localhost:8000")==nil,"app-only proxy")
+    print("PASS live decision, pending speech, video settings, profile isolation, accounting and extra screenshots")
 }

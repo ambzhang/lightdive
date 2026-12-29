@@ -6,6 +6,9 @@ The Apache-2.0 license covers Lightdive's own code. Each component keeps its own
 
 | 组件 / Component | 来源 / Source | 许可与用途 / License and use |
 | --- | --- | --- |
+| Pion WebRTC | [v4.1.6](https://github.com/pion/webrtc/tree/v4.1.6) | MIT · WebRTC media and event transport. Dependencies are pinned in [go.mod](Tools/LivePeer/go.mod) and [go.sum](Tools/LivePeer/go.sum). |
+| Opus | [Xiph 1.5.2](https://downloads.xiph.org/releases/opus/opus-1.5.2.tar.gz) | The build verifies the archive digest in [build-live.sh](Tools/build-live.sh) and bundles COPYING and the Go and dependency license files. |
+| aiortc | [Project](https://github.com/aiortc/aiortc) | Optional independent receiver for loopback tests only. Excluded from the application. |
 | sherpa-onnx | [v2.0.4 C API](https://github.com/k2-fsa/sherpa-onnx/tree/v2.0.4/sherpa-onnx/c-api), [Intel libraries](https://www.npmjs.com/package/sherpa-onnx-darwin-x64/v/2.0.4) | [Apache-2.0](Vendor/Sherpa/LICENSE) · streaming recognition, C header included |
 | ONNX Runtime | [Microsoft](https://github.com/microsoft/onnxruntime) | [MIT](Vendor/Sherpa/ONNXRuntime-LICENSE) · bundled in the Intel runtime package |
 | llama.cpp / ggml | [llama.rn 0.13.0](https://www.npmjs.com/package/llama.rn/v/0.13.0) · [upstream](https://github.com/ggml-org/llama.cpp) | [MIT](Vendor/Planner/llama-LICENSE) · builds only the CPU backend and Qwen2 factory, with generated changes confined to the build cache |

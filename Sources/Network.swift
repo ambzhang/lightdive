@@ -114,15 +114,39 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
 struct ResultText { var text: String; var first: Int; var elapsed: Int; var usage=TokenCost() }
 final class Transport: @unchecked Sendable {
     static let shared = Transport()
-    let session: URLSession
-    init() {
+    private let lock=NSLock()
+    private var current:URLSession?
+    private var last:String?
+    static func proxy(_ value:String)->[AnyHashable:Any]? {
+        guard let url=URL(string:value.trim),url.scheme=="http",let host=url.host,!host.isEmpty,
+              let port=url.port,(1...65535).contains(port),url.user==nil,url.password==nil,url.query==nil,url.fragment==nil,
+              url.path.isEmpty || url.path=="/" else {return nil}
+        return ["HTTPEnable":1,"HTTPProxy":host,"HTTPPort":port,"HTTPSEnable":1,"HTTPSProxy":host,"HTTPSPort":port,
+                "ExceptionsList":["127.0.0.1","localhost","::1"]]
+    }
+    static var selected:String {
+        let settings=OnlineSettings.load(.standard)
+        return settings.enabled ? settings.behavior.proxy.trim:""
+    }
+    var session:URLSession {
+        let address=Self.selected
+        return lock.withLock {
+            if let current,last==address {return current}
+            current?.finishTasksAndInvalidate()
+            let fresh=makeSession(address)
+            current=fresh;last=address
+            return fresh
+        }
+    }
+    private func makeSession(_ address:String)->URLSession {
         let cfg = URLSessionConfiguration.ephemeral
+        cfg.connectionProxyDictionary=Self.proxy(address)
         cfg.urlCache = nil
         cfg.httpCookieStorage = nil
         cfg.urlCredentialStorage = nil
         cfg.timeoutIntervalForResource = 90
         cfg.waitsForConnectivity = false
-        session = URLSession(configuration:cfg,delegate:NoRedirect(),delegateQueue:nil)
+        return URLSession(configuration:cfg,delegate:NoRedirect(),delegateQueue:nil)
     }
     func send(_ profile: Profile, key: String, input: ContextPacket, progress: @escaping @Sendable (String,Int) async -> Void = {_,_ in}) async throws -> ResultText {
         let start = tick()
