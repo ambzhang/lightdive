@@ -14,6 +14,14 @@ func expect(_ truth:Bool,_ label:String) throws {
             let args=Array(CommandLine.arguments.dropFirst())
             if args.first=="--background-receiver" {BackgroundPractice.receive()}
             if args.first=="--loopback",args.count==2,let port=Int(args[1]) {try await checkLoopback(port);return}
+            if args.first=="--voice-focus",args.count==3 {
+                try checkVoiceFocus(models:URL(fileURLWithPath:args[1]),samples:URL(fileURLWithPath:args[2]))
+                return
+            }
+            if args.first=="--replay-focused",args.count>=3 {
+                try replayFocused(models:URL(fileURLWithPath:args[1]),files:Array(args.dropFirst(2)))
+                return
+            }
             if args.first=="--session" {try await checkSessionCore();print("PASS",checks);return}
             if args.first=="--vocabulary" {try await vocabularyChecks();print("PASS",checks);return}
             if args.first=="--automation" {try await automationChecks();print("PASS",checks);return}

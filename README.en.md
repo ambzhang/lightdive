@@ -4,7 +4,7 @@
 
 Control your Mac by voice. By default Lightdive transcribes speech, finds a window and locates controls on your device. When several buttons match, say “second” or click a numbered option. Say “stop” to interrupt a running task.
 
-**0.8.0 development build** · macOS 14 or later · Intel x86_64 · Swift / AppKit / SwiftUI
+**0.8.1 development build** · macOS 14 or later · Intel x86_64 · Swift / AppKit / SwiftUI
 
 ![Lightdive walkthrough showing a spoken command, numbered choices, the click result and the double-Esc shortcut](docs/guide-en.gif)
 
@@ -18,6 +18,12 @@ The Intel application bundle includes bilingual speech and a local Qwen model. F
 | DeepSeek | API key and a model supporting vision and tools | On device, DeepSeek speech |
 | ChatGPT · Codex CLI | Select the official CLI executable and sign in with ChatGPT in a browser | On device |
 | Custom Responses / Chat Completions | Compatible base URL, model ID and key. Loopback servers can use HTTP | On device |
+
+### On-device dictation with online actions
+
+Select Online and On-device speech to retain local hotwords. When cloud intent detection is on, the model checks the transcript first. Simple scrolling, shortcut commands and exact matches for one native button can run locally. More complex tasks still use the visual planner. For faster Astra responses choose low for both reasoning settings. Larger labels and replies wrap inside the window. Longer answers use the scrollable panel.
+
+On-device dictation automatically uses [VoxLock](https://k2-fsa.github.io/sherpa/onnx/speech-enhancement/voxlock.html) and CAM++ to reduce competing voices. Start speaking normally. The first roughly three seconds of clear speech form an in-memory reference. Stop and restart listening to learn a new voice. Another speaker starting first, short speech or overlapping voices can still cause mistakes or missing words. This cannot verify identity. You can disable it under Microphone and shortcuts.
 
 ### Talk while sharing a display
 
@@ -112,6 +118,8 @@ export LIGHTCUE_QWEN_MODEL="$HOME/Models/Qwen.gguf"
 bash build.sh
 open lightdive.app
 ```
+
+The first build downloads and verifies VoxLock 1.2 and CAM++ weights. For offline builds set LIGHTDIVE_VOXLOCK_DIR to a folder containing [the three model files](Tools/build-voice-focus.sh).
 
 The build produces an ad hoc signed app for local use. Right-click the waveform to open Settings. Microphone access enables dictation, Accessibility allows interaction with other apps, and Screen Recording lets Lightdive read the target window. macOS may request permissions again after a rebuild.
 

@@ -6,6 +6,8 @@ The Apache-2.0 license covers Lightdive's own code. Each component keeps its own
 
 | 组件 / Component | 来源 / Source | 许可与用途 / License and use |
 | --- | --- | --- |
+| CAM++ | [3D-Speaker](https://www.modelscope.cn/models/iic/speech_campplus_sv_zh-cn_16k-common) · [sherpa-onnx model](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models) | [Apache-2.0](LICENSE) · offline speaker matching, pinned by SHA-256 |
+| VoxLock 1.2 | [Arbaz Siddiqui, ONNX models](https://github.com/arbazsiddiqui/voxlock/releases/tag/sherpa-onnx-models-v2) | [Apache-2.0](LICENSE) · on-device target speaker isolation, unmodified enroll and int8-full chunk models. SHA-256 checks in [build-voice-focus.sh](Tools/build-voice-focus.sh). |
 | Pion WebRTC | [v4.1.6](https://github.com/pion/webrtc/tree/v4.1.6) | MIT · WebRTC media and event transport. Dependencies are pinned in [go.mod](Tools/LivePeer/go.mod) and [go.sum](Tools/LivePeer/go.sum). |
 | Opus | [Xiph 1.5.2](https://downloads.xiph.org/releases/opus/opus-1.5.2.tar.gz) | The build verifies the archive digest in [build-live.sh](Tools/build-live.sh) and bundles COPYING and the Go and dependency license files. |
 | aiortc | [Project](https://github.com/aiortc/aiortc) | Optional independent receiver for loopback tests only. Excluded from the application. |

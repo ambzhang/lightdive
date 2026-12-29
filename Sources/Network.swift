@@ -27,6 +27,9 @@ struct Wire {
         switch profile.provider {
         case .responses:
             body["store"] = false
+            if input.speechCheck,profile.openAITranscription,profile.model.hasPrefix("gpt-6") {
+                body["reasoning"]=["effort":"low"]
+            }
             body["instructions"] = sys
             var parts: [Map] = [["type":"input_text","text":text]]
             if let img { parts.append(["type":"input_image","image_url":"data:image/jpeg;base64,"+img]) }

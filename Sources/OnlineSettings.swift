@@ -10,6 +10,13 @@ enum ModelRoute:String,Codable,CaseIterable {
     var custom:Bool {self == .responses || self == .compatible}
 }
 enum PlanEffort:String,Codable,CaseIterable {case none,low,medium,high}
+extension PlanEffort {
+    static func resolved(_ setting:Self?,for model:String,route:ModelRoute)->Self {
+        let requested=setting ?? Self.none
+        if route == .openAI,model.hasPrefix("gpt-6.3-astra"),requested == .none {return .low}
+        return requested
+    }
+}
 enum BackupMode:String,Codable,CaseIterable {
     case single="单次请求",delayed="慢时补发",parallel="双路竞速"
 }
@@ -130,6 +137,7 @@ struct TokenCost {
 struct ConnectionPane:View {
     @ObservedObject var pilot:Pilot
     @AppStorage(AudioInput.selection) private var microphone=""
+    @AppStorage(VoiceFocus.setting) private var focusSpeaker=true
     @State private var inputs:[AVCaptureDevice]=[]
     @State private var draft:OnlineSettings
     @State private var base:String
@@ -182,8 +190,9 @@ struct ConnectionPane:View {
         }
     }
     @ViewBuilder private func effort(_ label:LocalizedStringKey,_ value:Binding<PlanEffort?>)->some View {
-        Picker(label,selection:Binding<PlanEffort>(get:{value.wrappedValue ?? PlanEffort.none},set:{value.wrappedValue=$0})) {
-            ForEach(PlanEffort.allCases,id:\.self) {level in Text(verbatim:level.rawValue).tag(level)}
+        let choices=PlanEffort.allCases.filter{PlanEffort.resolved($0,for:model,route:draft.mode)==$0}
+        Picker(label,selection:Binding<PlanEffort>(get:{PlanEffort.resolved(value.wrappedValue,for:model,route:draft.mode)},set:{value.wrappedValue=$0})) {
+            ForEach(choices,id:\.self) {level in Text(verbatim:level.rawValue).tag(level)}
         }
     }
     @ViewBuilder private var controls:some View {
@@ -296,6 +305,11 @@ struct ConnectionPane:View {
                         if !microphone.isEmpty && !inputs.contains(where:{$0.uniqueID==microphone}) {Text("设备未连接").tag(microphone)}
                     }
                     Button("重新检测麦克风"){inputs=AudioInput.microphones}
+                    if VoiceFocus.location != nil, !draft.enabled || draft.ear == .device {
+                        Toggle("自动减弱旁人说话声",isOn:$focusSpeaker)
+                        Text("本机听写会从开头约 3 秒的清晰语音学习主讲人。暂停再聆听可重新学习，声音样本不保存。")
+                            .font(.caption).foregroundStyle(Palette.low)
+                    }
                     if draft.enabled {
                         Picker("暂停或继续任务",selection:$draft.behavior.pauseKey) {
                             Text(verbatim:"⌃⌥⇧ F9").tag(101)

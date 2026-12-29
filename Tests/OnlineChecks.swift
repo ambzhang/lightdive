@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 
 @MainActor func checkSessionCore() async throws {
+    try await checkHybridVoice()
     let name="lightdive.online."+UUID().uuidString
     let prefs=UserDefaults(suiteName:name)!
     defer {prefs.removePersistentDomain(forName:name)}

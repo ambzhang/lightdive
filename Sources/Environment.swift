@@ -20,6 +20,7 @@ import AppKit
     func visiblePeople(_ flow:Delivery,in scene:Scene) async ->[ChatSurface.Row]
     func hasDialog(_ scene:Scene)->Bool
     func controls(_ name:String,in scene:Scene) async ->[LocalOption]
+    func singleButton(_ name:String,in scene:Scene) async ->LocalOption?
     func prepareChat(_ action:Action,flow:Delivery,in scene:Scene) async throws ->Bool
     func performChat(_ action:Action,flow:Delivery,in scene:Scene) async throws
     var chatRead:[String:String] {get}
@@ -44,6 +45,7 @@ import AppKit
 }
 extension Device {
     var feed:WindowFeed? {nil}
+    func singleButton(_ name:String,in scene:Scene) async ->LocalOption? {nil}
     func watch(_ scene:Scene,_ purpose:WindowFeed.Purpose) {
         guard let feed,screen else {return}
         feed.start(scene,purpose) { [weak self] in self?.valid(scene)==true }
@@ -144,6 +146,9 @@ extension Device {
         return ChatVision.windowPeople(labels,frame:scene.frame,known:native,flow:flow)
     }
     func hasDialog(_ scene:Scene)->Bool {Controls.modal(scene)}
+    func singleButton(_ name:String,in scene:Scene) async ->LocalOption? {
+        await Task.detached(priority:.userInitiated){Controls.options(name,in:scene,buttonsOnly:true).first}.value
+    }
     func controls(_ name:String,in scene:Scene) async ->[LocalOption] {
         await Task.detached(priority:.userInitiated){Controls.options(name,in:scene)}.value
     }

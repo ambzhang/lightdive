@@ -312,7 +312,7 @@ enum Controls {
         guard hits.count==1,let only=hits.first else {return nil}
         return CGPoint(x:scene.frame.minX+only.x*scene.frame.width/1000,y:scene.frame.minY+only.y*scene.frame.height/1000)
     }
-    static func options(_ name:String,in scene:Scene,fields:Bool=false,onMatch:((LocalOption,AXUIElement)->Bool)?=nil)->[LocalOption] {
+    static func options(_ name:String,in scene:Scene,fields:Bool=false,buttonsOnly:Bool=false,onMatch:((LocalOption,AXUIElement)->Bool)?=nil)->[LocalOption] {
         guard Access.control,!scene.frame.isEmpty else {return []}
         let app=AXUIElementCreateApplication(scene.pid)
         AXUIElementSetMessagingTimeout(app,0.10)
@@ -321,13 +321,15 @@ enum Controls {
         let edits=["AXTextField","AXTextArea","AXComboBox","AXSearchField"]
         let symbol=fields ? nil:ControlSymbol(name)
         var roles=fields ? edits : (name.isEmpty ? actionable : actionable+edits+["AXStaticText","AXCell","AXRow"])
-        if symbol != nil {roles.append("AXImage")}
+        if buttonsOnly {roles=actionable}
+        else if symbol != nil {roles.append("AXImage")}
         let sheet=attachedSheet(root)
         var stack=[sheet ?? root], visited=0, matches=[LocalOption]()
         var similar=[LocalOption](),near=[LocalOption]()
         let match=SpokenMatch(name)
-        let deadline=tick()+0.55
-        while let el=stack.popLast(),visited<650,tick()<deadline,!Task.isCancelled {
+        let deadline=tick()+(buttonsOnly ? 0.16:0.55)
+        var exhaustive=true
+        while visited<650,tick()<deadline,!Task.isCancelled,let el=stack.popLast() {
             visited+=1
             if let role=attr(el,kAXRoleAttribute) as? String,roles.contains(role) {
                 let value=(role=="AXStaticText" ? (attr(el,kAXValueAttribute) as? String)?.trim : nil)
@@ -358,6 +360,7 @@ enum Controls {
                                            y:1000*(r.midY-scene.frame.minY)/scene.frame.height)
                     if onMatch?(option,el)==true {return [option]}
                     if exact {
+                        if buttonsOnly && !matches.isEmpty {return []}
                         if !matches.contains(option) {matches.append(option)}
                     } else {
                         if partial && !similar.contains(option) {similar.append(option)}
@@ -368,9 +371,11 @@ enum Controls {
                 }
             }
             if let children=attr(el,kAXChildrenAttribute) as? [AXUIElement] {
+                if children.count>650-visited {exhaustive=false}
                 stack.append(contentsOf:children.prefix(650-visited).reversed())
             }
         }
+        if buttonsOnly {return exhaustive && stack.isEmpty && matches.count==1 ? matches:[]}
         if !matches.isEmpty {return LocalOption.ordered(matches)}
         if !near.isEmpty {return match.ranked(LocalOption.ordered(near),title:{$0.label}).map{$0.row}}
         return LocalOption.ordered(similar)

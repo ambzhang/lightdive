@@ -73,11 +73,10 @@ final class Annotation:NSView {
             cursor.close();purple.setFill();cursor.fill();NSColor.white.setStroke();cursor.lineWidth = 2;cursor.lineJoinStyle = .round;cursor.stroke()
         }
         let label = message.replacingOccurrences(of:"\n",with:" ").clipped(26) as NSString
-        let attrs:[NSAttributedString.Key:Any] = [.font:NSFont.systemFont(ofSize:14,weight:.semibold),.foregroundColor:NSColor.white]
-        let width = label.size(withAttributes:attrs).width+28
-        let pill = CGRect(x:min(bounds.maxX-width-12,max(12,tip.x-width/2)),y:tip.y<90 ? tip.y+35 : tip.y-79,width:width,height:34)
+        let layout=PlateText(label as String,reply:false,width:bounds.width)
+        let pill=PlateLayout.place(layout.size,near:tip,inside:bounds,avoid:[])
         let capsule = NSBezierPath(roundedRect:pill,xRadius:13,yRadius:13)
         dark.setFill();capsule.fill();tint.setStroke();capsule.lineWidth=1.2;capsule.stroke()
-        label.draw(at:CGPoint(x:pill.minX+14,y:pill.midY-label.size(withAttributes:attrs).height/2),withAttributes:attrs)
+        label.draw(with:layout.body(in:pill),options:[.usesLineFragmentOrigin,.usesFontLeading,.truncatesLastVisibleLine],attributes:layout.attributes)
     }
 }

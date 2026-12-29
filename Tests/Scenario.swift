@@ -37,6 +37,10 @@ import CoreGraphics
     var dialog=false
     func hasDialog(_ scene:Scene)->Bool {dialog}
     var options=[LocalOption]()
+    func singleButton(_ name:String,in scene:Scene) async ->LocalOption? {
+        let exact=options.filter{$0.label==name}
+        return exact.count==1 ? exact[0]:nil
+    }
     var fieldOptions=[LocalOption]()
     var searchIcons=[LocalOption]()
     func searchLabels(in scene:Scene) async ->[LocalOption] {searchIcons}

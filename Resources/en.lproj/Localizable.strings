@@ -249,3 +249,5 @@
 "最多保留 %lld 天，0 不限" = "Keep up to %lld days (0 for no limit)";
 "日志总量约 %lld MB" = "Approximate log limit of %lld MB";
 "只记录执行阶段和结果，不写入语音、消息或画面。" = "Records stages and results. Speech, messages and images stay out of the log.";
+"自动减弱旁人说话声" = "Automatically reduce other voices";
+"本机听写会从开头约 3 秒的清晰语音学习主讲人。暂停再聆听可重新学习，声音样本不保存。" = "On-device dictation learns the main speaker from about three seconds of clear speech. Pause and resume to start over. No voice sample is saved.";

@@ -9,6 +9,7 @@ if [[ ! -f Resources/LightCue.icns || Tools/Icon.swift -nt Resources/LightCue.ic
 fi
 plutil -lint Resources/Info.plist
 bash Tools/build-live.sh
+bash Tools/build-voice-focus.sh
 source Tools/speech-flags.sh
 bash Tools/compiler.sh "${speech_flags[@]}" -Xlinker -rpath -Xlinker @executable_path/../Frameworks -parse-as-library -whole-module-optimization -O Sources/*.swift -o .build/lightdive
 app=lightdive.app/Contents

@@ -225,4 +225,5 @@ struct ContextPacket {
     var request: String
     var image: Data?
     var test = false
+    var speechCheck = false
 }

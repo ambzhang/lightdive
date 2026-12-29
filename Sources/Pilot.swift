@@ -500,7 +500,7 @@ struct Confirmation {
                     trace(.activate,["early":String(ready),"elapsedMs":String(millis(began))])
                 }
                 try Task.checkCancellation()
-                try await run(command,token)
+                try await run(command,token,spoken:source=="voice" || source=="queue")
                 guard current==token else {return}
                 let pending=dialogue.awaitingBody || followUp != nil || status=="待补充"
                 if progress?.phase != .verifiedSend {checkpoint(pending ? .waiting:.finished)}
@@ -549,7 +549,8 @@ struct Confirmation {
     func record(_ t:Timing) {
         guard !Task.isCancelled else {return}
         history.insert(t,at:0);history=Array(history.prefix(50))
-        trace(.summary,["route":t.route,"ms":String(t.total)])
+        trace(.summary,["route":t.route,"ms":String(t.total),"captureMs":String(t.capture),
+                        "firstMs":String(t.first),"inferenceMs":String(t.inference)])
     }
     private func remember(_ q:String,_ answer:String) {
         memory.append(Turn(user:q,assistant:answer))
@@ -765,9 +766,38 @@ struct Confirmation {
         finish(result ?? "已完成"+actions.map{$0.summary}.joined(separator:"、"),"本机 · \(elapsed) ms",save:false)
         return true
     }
-    private func run(_ command:String,_ token:UUID) async throws {
+    // Operate only on the final utterance after any configured intent check.
+    // Contextual turns and anything without a unique native target keep the
+    // existing visual planner. Do not replay a click through the planner.
+    private func directVoiceAction(_ command:String,_ token:UUID) async throws ->Bool {
+        guard online.ear == .device,!online.ask,cloudContext==nil,
+              currentVerdict?.think != true,!taskPaused,device.control,
+              let scene=try? device.scene(),!scene.background,device.valid(scene) else {return false}
+        let line=Intent.clean(command)
+        let start=tick(),epoch=takeover
+        let steps=QuickPlan.plan(line,scene:scene,last:scroll)
+        let action:Action
+        if let a=steps?.first ?? Local.match(line,scene:nil), (steps?.count ?? 1)==1,
+           [.scroll,.key,.move,.point].contains(a.action) {
+            action=a
+        } else if let (kind,name)=Local.namedControl(line),kind == .click,
+                  !SearchUI.requested(name),let button=await device.singleButton(name,in:scene),
+                  button.label.localizedCaseInsensitiveCompare(name) == .orderedSame {
+            action=Action(action:.click,text:button.label,x:button.x,y:button.y)
+        } else {return false}
+        try checkedTurn(token)
+        guard epoch==takeover,device.valid(scene),!taskPaused else {return false}
+        let result=try await apply(action,scene,command)
+        if let recent=QuickPlan.Scroll(action,scene) {scroll=recent}
+        let ms=millis(start)
+        record(Timing(route:"本机",total:ms))
+        finish(result ?? "已执行"+action.summary,"本机 · \(ms) ms",save:false)
+        return true
+    }
+    private func run(_ command:String,_ token:UUID,spoken:Bool=false) async throws {
         if !dialogue.awaitingBody,followUp==nil,try await personalCommand(command) {return}
         if online.enabled,followUp==nil,!dialogue.awaitingBody,cloudEligible(command) {
+            if spoken,try await directVoiceAction(command,token) {return}
             try await onlineGoal(command,token)
             return
         }

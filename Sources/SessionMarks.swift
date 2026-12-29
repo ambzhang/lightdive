@@ -162,6 +162,33 @@ struct MarkSet {
     }
 }
 
+// Drawing and the fallback check must use identical line breaks, insets and type.
+struct PlateText {
+    static let labelSize:CGFloat=19
+    static let replySize:CGFloat=21
+    let attributes:[NSAttributedString.Key:Any]
+    let size:CGSize
+    let leading:CGFloat
+    let top:CGFloat
+    init(_ text:String,reply:Bool,width:CGFloat) {
+        let para=NSMutableParagraphStyle()
+        para.lineBreakMode = .byWordWrapping
+        para.lineSpacing=4
+        let font=NSFont.systemFont(ofSize:reply ? Self.replySize:Self.labelSize,weight:.medium)
+        attributes=[.foregroundColor:NSColor.white,.font:font,.paragraphStyle:para]
+        leading=reply ? 43:16
+        top=reply ? 14:10
+        let padding=leading+16
+        let available=max(1,min(reply ? 460:320,floor(width-24-padding)))
+        let measured=(text as NSString).boundingRect(with:CGSize(width:available,height:.greatestFiniteMagnitude),
+            options:[.usesLineFragmentOrigin,.usesFontLeading],attributes:attributes)
+        size=CGSize(width:min(available,ceil(measured.width)+2)+padding,height:ceil(measured.height)+2*top)
+    }
+    func body(in rect:CGRect)->CGRect {
+        CGRect(x:rect.minX+leading,y:rect.minY+top,width:max(1,rect.width-leading-16),height:max(1,rect.height-2*top))
+    }
+}
+
 enum PlateLayout {
     static func place(_ size:CGSize,near point:CGPoint?,inside bounds:CGRect,avoid:[CGRect])->CGRect {
         let safe=bounds.insetBy(dx:12,dy:12)
@@ -213,16 +240,8 @@ final class MarksView:NSView {
         return NSColor(srgbRed:0.18,green:0.92,blue:0.72,alpha:1)
     }
     private func plate(_ text:String,at anchor:CGPoint?,tint:NSColor,reply:Bool,avoid:[CGRect])->CGRect {
-        let para=NSMutableParagraphStyle()
-        para.lineBreakMode = .byWordWrapping;para.lineSpacing=3
-        let font=NSFont.systemFont(ofSize:reply ? 15:13,weight:.medium)
-        let attr:[NSAttributedString.Key:Any]=[.foregroundColor:NSColor.white,.font:font,.paragraphStyle:para]
-        let label=text as NSString
-        let width=max(54,min(reply ? 340:228,bounds.width-94))
-        let measured=label.boundingRect(with:NSSize(width:width,height:1000),options:[.usesLineFragmentOrigin,.usesFontLeading],attributes:attr)
-        let left:CGFloat=reply ? 40:14
-        let size=CGSize(width:ceil(measured.width)+left+17,height:ceil(measured.height)+(reply ? 26:18))
-        let rect=PlateLayout.place(size,near:anchor,inside:bounds,avoid:avoid)
+        let layout=PlateText(text,reply:reply,width:bounds.width)
+        let rect=PlateLayout.place(layout.size,near:anchor,inside:bounds,avoid:avoid)
         if let p=anchor {
             let end=CGPoint(x:min(rect.maxX,max(p.x,rect.minX)),y:min(rect.maxY,max(p.y,rect.minY)))
             let link=NSBezierPath();link.move(to:p);link.line(to:end)
@@ -236,15 +255,13 @@ final class MarksView:NSView {
         NSGraphicsContext.restoreGraphicsState()
         tint.withAlphaComponent(0.6).setStroke();path.lineWidth=1;path.stroke()
         if reply {
-            let mid=rect.minY+23
+            let mid=rect.minY+layout.top+PlateText.replySize*0.6
             tint.setFill()
             for (i,h) in [6.0,14.0,10.0,5.0].enumerated() {
                 NSBezierPath(roundedRect:CGRect(x:rect.minX+13+Double(i)*4.1,y:mid-h/2,width:2.6,height:h),xRadius:1.3,yRadius:1.3).fill()
             }
         }
-        let y=rect.minY+(reply ? 12:8)
-        let body=CGRect(x:rect.minX+left,y:y,width:max(1,rect.width-left-12),height:max(1,rect.maxY-y-4))
-        label.draw(with:body,options:[.usesLineFragmentOrigin,.usesFontLeading,.truncatesLastVisibleLine],attributes:attr)
+        (text as NSString).draw(with:layout.body(in:rect),options:[.usesLineFragmentOrigin,.usesFontLeading,.truncatesLastVisibleLine],attributes:layout.attributes)
         return rect
     }
     override func draw(_ dirtyRect:NSRect) {
@@ -328,13 +345,11 @@ final class MarksView:NSView {
         if let last=lastPlate,last.action=="reply",last.id != item.id,last.stay != "keep",let id=last.id {
             marks.erase(id)
         }
-        lastPlate=item;plateScope=scene.map(WindowScope.init)
+        lastPlate=item;plateScope=scene.map(WindowScope.init);floatingReply=false
         guard let scene,device.valid(scene),!scene.background,!text.isEmpty,text.count<=240,
               scene.frame.width>=300,scene.frame.height>=145 else {return}
-        let maxWidth=min(340,scene.frame.width-94)
-        let measured=(text as NSString).boundingRect(with:CGSize(width:maxWidth,height:2000),
-            options:[.usesLineFragmentOrigin,.usesFontLeading],attributes:[.font:NSFont.systemFont(ofSize:15,weight:.medium)])
-        guard measured.height*1.25+56<scene.frame.height else {return}
+        let layout=PlateText(text,reply:true,width:scene.frame.width)
+        guard layout.size.height+24<=scene.frame.height else {return}
         do {
             if !marks.summary(in:scene).isEmpty,let duplicate=marks.book.visible.last(where:{$0.text==text && $0.action != "reply"}) {
                 lastPlate=duplicate

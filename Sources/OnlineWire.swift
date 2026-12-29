@@ -180,7 +180,7 @@ struct ScreenTurn {
     var firstRound=true
     func wire(_ p:Profile,key:String)throws->URLRequest {
         typealias Object=[String:Any]
-        let effort=(firstRound ? config.firstEffort:config.nextEffort) ?? PlanEffort.none
+        let effort=PlanEffort.resolved(firstRound ? config.firstEffort:config.nextEffort,for:p.model,route:config.mode)
         var rules=DesktopStep.rules
         if config.behavior.extraScreens,image != nil {rules+="\nImages 2 and 3 enlarge the left and right halves. All coordinates must refer to image 1."}
         if config.ask {rules+="\nUse confirm before sending, paying or deleting."}

@@ -11,3 +11,11 @@ from SayHand by Lenfaa, https://github.com/Lenfaa/SayHand (MIT).
 Lightdive implements the macOS runtime in Swift with a Go WebRTC helper.
 The app includes Pion WebRTC, Opus and the Go runtime. Their notices
 are installed under Contents/Resources/Licenses.
+
+VoxLock 1.2 by Arbaz Siddiqui (Apache License 2.0)
+https://github.com/arbazsiddiqui/voxlock
+The built application bundles the original ONNX speaker isolation models.
+
+CAM++ by 3D-Speaker (Apache License 2.0)
+https://github.com/modelscope/3D-Speaker
+ONNX version from the sherpa-onnx speaker recognition models release.

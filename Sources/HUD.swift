@@ -58,7 +58,7 @@ extension Pilot {
     var panelWidth:CGFloat {
         if !choices.isEmpty {return 342}
         if pending != nil || typing {return 394}
-        if showingReply {return reply.count>24 ? 394 : 318}
+        if showingReply {return reply.count>18 ? 452 : 356}
         if !subtitle.isEmpty {
             let len=(subtitle as NSString).size(withAttributes:[.font:NSFont.systemFont(ofSize:14,weight:.medium)]).width
             return min(390,max(busy ? 220 : 144,ceil(len)+35))
@@ -69,7 +69,7 @@ extension Pilot {
         if !choices.isEmpty {return 98 + CGFloat(min(6,choices.count))*36}
         if pending != nil {return 201}
         if typing {return 76}
-        if showingReply {return reply.count>62 ? 171 : 106}
+        if showingReply {return reply.count>42 ? 213 : 132}
         if !subtitle.isEmpty {
             return 30 + (subtitle.count>23 ? 58 : 38) + (busy ? 19 : 0)
         }
@@ -228,7 +228,7 @@ struct HUD:View {
                 }.hudControl()
             }.frame(height:20)
             ScrollView {
-                Text(session.reply).font(.system(size:14)).lineSpacing(2).textSelection(.enabled)
+                Text(session.reply).font(.system(size:18)).lineSpacing(4).textSelection(.enabled)
                     .frame(maxWidth:.infinity,alignment:.leading)
             }.hudControl()
         }.padding(.vertical,9).padding(.horizontal,13)

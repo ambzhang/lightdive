@@ -4,7 +4,7 @@
 
 用语音操作 Mac。说出目标，轻指默认在本机识别语音、查找应用窗口、匹配控件并执行操作。遇到多个同名按钮，可以接着说「第二个」。执行任务时仍可说「停止」。
 
-**0.8.0 开发版** · macOS 14 及以上 · Intel x86_64 · Swift / AppKit / SwiftUI
+**0.8.1 开发版** · macOS 14 及以上 · Intel x86_64 · Swift / AppKit / SwiftUI
 
 ![轻指操作演示。从听写指令、选择第二个按钮到查看结果，最后连按两次 Esc 暂停。](docs/guide-zh.gif)
 
@@ -18,6 +18,12 @@
 | DeepSeek | 填写 API Key，选择支持图片和工具调用的模型 | 本机、DeepSeek 语音 |
 | ChatGPT · Codex CLI | 选择官方 CLI 可执行文件，点击「登录 ChatGPT」，在浏览器完成登录 | 本机 |
 | 自定义 Responses / Chat Completions | 填写兼容接口根地址、模型 ID 和密钥。本机回环服务可用 HTTP | 本机 |
+
+### 本机听写与在线操作
+
+选「在线」和「本机语音」可保留离线听写和热词。开启「云端语音意图判断」时，轻指先把转写文字发给模型。等指令完整后，明确的滚动、快捷键和唯一匹配的原生按钮可在本机处理，复杂操作仍会请求视觉规划。使用 Astra 时，追求速度可将「执行与费用」里的两项思考强度选为 low。屏幕标注和回答使用更大字号，较长的回答会回到可滚动的悬浮窗。
+
+本机听写默认使用 [VoxLock](https://k2-fsa.github.io/sherpa/onnx/speech-enhancement/voxlock.html) 和 CAM++ 减弱其他人声。开始聆听时正常说话即可。轻指在内存中收集约三秒清晰语音，之后才开始分离。停止聆听后重新开始就能重新学习。最初几秒、多人同时开口或他人先说话时，可能听错或漏听。不能用它验证身份。可在「麦克风与快捷键」中关闭此功能。
 
 ### 边听边看
 
@@ -117,6 +123,8 @@ export LIGHTCUE_QWEN_MODEL="$HOME/Models/Qwen.gguf"
 bash build.sh
 open lightdive.app
 ```
+
+首次构建会下载并校验 VoxLock 1.2 和 CAM++ 权重。离线构建可将 LIGHTDIVE_VOXLOCK_DIR 设为包含 [脚本中三个模型](Tools/build-voice-focus.sh) 的目录。
 
 脚本生成临时签名的本机应用。首次打开后，右键点声波条进入设置。麦克风用于听写，辅助功能用于操作窗口，屏幕录制用于识别目标窗口。重新构建后，macOS 可能要求重新授权。
 

@@ -245,13 +245,36 @@ actor DecoderPool {
         engine=audio
         audio.prepare();try audio.start()
         let source=vocabulary
+        let focusPath=(UserDefaults.standard.object(forKey:VoiceFocus.setting) as? Bool) == false ? nil:VoiceFocus.location
         worker=Task.detached(priority:.userInitiated){[weak self] in
+            // Filtering and decoding run in parallel, each with one serial consumer.
+            // The separator only exists for this engine, never across stop/start.
+            let evidence=SpeechEvidence()
+            let (filtered,sink)=AsyncStream<Data>.makeStream()
+            let preprocessing=Task.detached(priority:.userInitiated) {
+                defer {sink.finish()}
+                let focus=focusPath.flatMap{VoiceFocus(folder:$0)}
+                for await pcm in chunks {
+                    if Task.isCancelled {return}
+                    let data=focus?.accept(pcm,recognized:evidence.take()) ?? pcm
+                    if data.isEmpty {continue}
+                    // Keep each call small enough for QuietTail's endpoint clock.
+                    if data.count<=6400 {sink.yield(data);continue}
+                    for offset in stride(from:0,to:data.count,by:3200) {
+                        sink.yield(data.subdata(in:offset..<min(data.count,offset+3200)))
+                    }
+                }
+            }
+            defer {preprocessing.cancel()}
             do {
                 try await DecoderPool.shared.begin(token,at:folder,words:source.get())
-                for await data in chunks {
+                for await data in filtered {
                     if Task.isCancelled {return}
                     let updates=await DecoderPool.shared.push(data,token:token,words:source.get(),seconds:source.pause)
-                    if !updates.isEmpty {await self?.receive(updates,token:token)}
+                    if !updates.isEmpty {
+                        evidence.heard()
+                        await self?.receive(updates,token:token)
+                    }
                 }
             } catch {await self?.fail(error.localizedDescription,token:token)}
         }
