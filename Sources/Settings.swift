@@ -51,7 +51,7 @@ struct SettingsPane:View {
                 Logo(size:37)
                 VStack(alignment:.leading,spacing:3){
                     Text("轻指").font(.system(size:18,weight:.semibold))
-                    Text("本机离线运行").font(.system(size:12)).foregroundStyle(Palette.low)
+                    Text(NSLocalizedString(session.online.enabled ? "在线 · " + session.online.mode.rawValue:"本机离线运行",comment:"")).font(.system(size:12)).foregroundStyle(Palette.low)
                 }
                 Spacer()
                 Button("返回悬浮窗",action:close).buttonStyle(Chip())
@@ -59,6 +59,8 @@ struct SettingsPane:View {
             Divider()
             ScrollView {
                 VStack(alignment:.leading,spacing:15){
+                    ConnectionPane(session)
+                    Divider()
                     HStack{
                         Text("系统权限").font(.headline)
                         Spacer()

@@ -29,9 +29,7 @@ import AppKit
     func findReady(_ scene:Scene)->Bool
     var screen:Bool {get}
     var control:Bool {get}
-    #if TRANSPORT_FIXTURES
     func secret(_ id:UUID)throws->String
-    #endif
     func refreshApplications() async
     func showSettings(_ page:SystemPage) throws
     func bundleID(for name:String)->String?
@@ -212,9 +210,7 @@ extension Device {
     private let ink=Ink()
     var screen:Bool {Access.screen}
     var control:Bool {Access.control}
-    #if TRANSPORT_FIXTURES
-    func secret(_ id:UUID)throws->String {throw Problem("Test devices only")}
-    #endif
+    func secret(_ id:UUID)throws->String {try Vault.read(id)}
     func bundleID(for name:String)->String? {
         guard let url = Desktop.appURL(name) else {return catalog.match(name)?.id}
         return Bundle(url:url)?.bundleIdentifier

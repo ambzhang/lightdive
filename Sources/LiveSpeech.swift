@@ -1,4 +1,3 @@
-#if TRANSPORT_FIXTURES
 import Foundation
 import AVFoundation
 
@@ -34,6 +33,18 @@ enum LiveWire {
         let input:[String:Any]=["format":["type":"audio/pcm","rate":24000] as [String:Any],"transcription":hint,"turn_detection":NSNull()]
         return try json(["type":"session.update","session":["type":"transcription","audio":["input":input]] as [String:Any]])
     }
+    static func continuousSetup()throws->String {
+        let questions:[[String:Any]]=[
+            ["type":"predicate","name":"addressed","instructions":"Is this a request to the Mac assistant, not unrelated speech?"],
+            ["type":"predicate","name":"actionable","instructions":"Is the latest user utterance complete enough to handle?"]
+        ]
+        let trigger:[String:Any]=["type":"decisions","event_type":"session.input_transcript.delta","decisions":["questions":questions]]
+        let opts:[String:Any]=["model":"gpt-live-1.2","store":false,"speech_eagerness":"low",
+            "instructions":"Listen to spoken Mac requests. Transcribe faithfully, including corrections. The client handles actions.",
+            "audio":["format":["type":"audio/pcm","rate":24000] as [String:Any],"output":["voice":"marin"]] as [String:Any],
+            "delegation":["type":"client","acknowledgement_delay_ms":800] as [String:Any],"triggers":[trigger]]
+        return try json(["type":"session.start","session":opts])
+    }
     static func append(_ audio:Data)->String {
         #"{"type":"input_audio_buffer.append","audio":""# + audio.base64EncodedString() + #""}"#
     }
@@ -42,6 +53,8 @@ enum LiveWire {
 
 // 24 kHz mono PCM16. Keep a short local pre-roll so the first consonant survives.
 struct SpeechGate {
+    var pause=0.7
+    var hasAudio:Bool {voiced}
     private var prefix=Data()
     private var voiced=false
     private var quietSamples=0
@@ -49,6 +62,7 @@ struct SpeechGate {
     private var samples=0
     private var peak=0.0
     private var lastPartial=0.0
+    init(pause:Double=0.7) {self.pause=pause}
     mutating func progress(at now:Double) {if voiced {lastPartial=now}}
     mutating func consume(_ pcm:Data,power:Double,now:Double)->[String] {
         guard !pcm.isEmpty else {return []}
@@ -69,9 +83,9 @@ struct SpeechGate {
         peak=max(peak*0.995,level)
         if level < max(0.22,baseline+0.09,peak-0.29) {quietSamples+=pcm.count/2}
         else {quietSamples=0}
-        if quietSamples>=16800 || (lastPartial>0 && now-lastPartial>1.4) {
+        if quietSamples>=Int(24000*pause) || samples>24000*90 {
             frames.append(LiveWire.commit)
-            self=SpeechGate()
+            self=SpeechGate(pause:pause)
         }
         return frames
     }
@@ -146,7 +160,7 @@ struct TranscriptOrder {
                     @unknown default:continue
                     }
                     guard let self,self.socket===ws,let obj=try JSONSerialization.jsonObject(with:bytes) as? [String:Any] else {return}
-                    if obj["type"] as? String == "session.updated",!self.ready {
+                    if ["session.updated","session.started"].contains(obj["type"] as? String ?? ""),!self.ready {
                         self.ready=true;self.deadline?.cancel()
                         self.outgoing=Task { [weak self] in
                             do {
@@ -178,12 +192,17 @@ struct TranscriptOrder {
 }
 
 @MainActor final class LiveSpeech:SpeechInput {
+    var suppliesEndpoint:Bool {true}
     private let transport=LiveSocket()
     private let speaker=Voice()
     private let key:String
     private let terms:String
     private var engine:AVAudioEngine?
     private var generation=UUID()
+    var duplex=false
+    private var speechEnd:Task<Void,Never>?
+    private var phrase=""
+    var pause=EndpointPacing.defaultSeconds
     private var gate=SpeechGate()
     private var order=TranscriptOrder()
     private var onLevel:((Double)->Void)?
@@ -193,9 +212,15 @@ struct TranscriptOrder {
     private var ready=false
     var speaking:Bool {speaker.speaking}
     init(key:String,terms:String) {self.key=key;self.terms=terms}
+    func commitHeld() {
+        if let engine {engine.stop();engine.inputNode.removeTap(onBus:0)}
+        engine=nil
+        if duplex {scheduleFinal(0.35)}
+        else if gate.hasAudio {transport.send(LiveWire.commit);gate=SpeechGate(pause:pause)}
+    }
     func say(_ text:String) {stop();speaker.say(text)}
     func stop() {
-        generation=UUID();ready=false
+        generation=UUID();ready=false;speechEnd?.cancel();phrase=""
         if let engine {engine.stop();engine.inputNode.removeTap(onBus:0)}
         engine=nil;transport.close();speaker.stop()
         gate=SpeechGate();order=TranscriptOrder();currentText=""
@@ -204,17 +229,20 @@ struct TranscriptOrder {
     func listen(locale:String,onLevel:@escaping(Double)->Void,onText:@escaping(String)->Void,finish:@escaping(String?)->Void) async throws {
         self.onLevel=onLevel;self.onText=onText;end=finish;currentText=""
         if engine != nil {deliver();return}
+        gate.pause=pause
         let token=generation
-        let req=try LiveWire.request(key:key)
-        let setup=try LiveWire.setup(locale:locale,terms:terms)
+        var req=try LiveWire.request(key:key)
+        if duplex {req.url=URL(string:"wss://api.openai.com/v1/live/sessions")}
+        let setup=try duplex ? LiveWire.continuousSetup():LiveWire.setup(locale:locale,terms:terms)
         guard await AVCaptureDevice.requestAccess(for:.audio) else {throw Problem("请在系统设置中允许轻指使用麦克风。")}
         guard token==generation else {throw CancellationError()}
         let engine=AVAudioEngine()
-        let node=engine.inputNode,format=node.outputFormat(forBus:0)
+        let node=try AudioInput.node(engine),format=node.outputFormat(forBus:0)
         let encoder=try PCMEncoder(format)
         transport.onEvent={ [weak self] obj in
             guard let self,self.generation==token else {return}
-            if obj["type"] as? String=="session.updated" {self.ready=true}
+            if ["session.started","session.updated"].contains(obj["type"] as? String ?? "") {self.ready=true}
+            if self.duplex {self.liveEvent(obj);return}
             do {
                 try self.order.receive(obj)
                 if obj["type"] as? String=="conversation.item.input_audio_transcription.delta" {self.gate.progress(at:tick())}
@@ -231,12 +259,38 @@ struct TranscriptOrder {
             Task { @MainActor [weak self] in
                 guard let self,self.generation==token else {return}
                 if self.ready {self.onLevel?(level)}
-                for event in self.gate.consume(pcm,power:level,now:tick()) {self.transport.send(event)}
+                if self.duplex {
+                    if let packet=try? LiveWire.json(["type":"session.input_audio.append","audio":pcm.base64EncodedString()]) {self.transport.send(packet)}
+                } else {
+                    for event in self.gate.consume(pcm,power:level,now:tick()) {self.transport.send(event)}
+                }
             }
         }
         self.engine=engine
         engine.prepare();try engine.start()
         transport.start(req,setup:setup)
+    }
+    private func scheduleFinal(_ seconds:Double) {
+        speechEnd?.cancel()
+        let token=generation
+        speechEnd=Task { [weak self] in
+            do {try await Task.sleep(for:.seconds(seconds))} catch {return}
+            guard let self,token==self.generation,!self.phrase.trim.isEmpty else {return}
+            let complete=self.end;self.end=nil;self.phrase="";complete?(nil)
+        }
+    }
+    private func liveEvent(_ event:[String:Any]) {
+        typealias Object=[String:Any]
+        switch event["type"] as? String {
+        case "session.input_transcript.delta":
+            phrase+=event["delta"] as? String ?? "";onText?(phrase)
+            scheduleFinal(SpeechBoundary.isStop(phrase) ? 0.18:pause)
+        case "session.delegation.created":
+            if let d=event["delegation"] as? Object,let id=d["id"] as? String,
+               let ack=try? LiveWire.json(["type":"session.thinking.append","delegation_id":id,"content":"Client is handling this turn."]) {transport.send(ack)}
+        case "error","session.closed":end?("GPT Live 连接已结束，请检查模型权限或选择本机语音。")
+        default:break
+        }
     }
     private func deliver() {
         guard let finish=end else {return}
@@ -253,5 +307,3 @@ struct TranscriptOrder {
         }
     }
 }
-
-#endif

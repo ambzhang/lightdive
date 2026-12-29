@@ -1,4 +1,3 @@
-#if TRANSPORT_FIXTURES
 import Foundation
 
 private typealias Map = [String:Any]
@@ -112,10 +111,10 @@ struct Wire {
 final class NoRedirect: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
 }
-struct ResultText { var text: String; var first: Int; var elapsed: Int }
+struct ResultText { var text: String; var first: Int; var elapsed: Int; var usage=TokenCost() }
 final class Transport: @unchecked Sendable {
     static let shared = Transport()
-    private let session: URLSession
+    let session: URLSession
     init() {
         let cfg = URLSessionConfiguration.ephemeral
         cfg.urlCache = nil
@@ -134,6 +133,7 @@ final class Transport: @unchecked Sendable {
         let ok = (200..<300).contains(http.statusCode)
         let sse = http.mimeType == "text/event-stream"
         var first = 0, text = "", last = 0
+        var usage=TokenCost()
         if ok && sse {
             var buffer = ""
             var ended = false
@@ -145,6 +145,7 @@ final class Transport: @unchecked Sendable {
                 if raw.isEmpty { continue }
                 let packet = Data(raw.utf8)
                 if let event = try? JSONSerialization.jsonObject(with:packet) as? Map {
+                    usage.read(event)
                     let type = event["type"] as? String
                     if type == "response.completed" || type == "message_stop" { ended = true }
                     if let choices = event["choices"] as? [Map], let reason = choices.first?["finish_reason"] as? String {
@@ -172,14 +173,16 @@ final class Transport: @unchecked Sendable {
             }
             try Task.checkCancellation()
             if !ok { throw Problem(Wire.message(bytes,key:key,status:http.statusCode)) }
+            if let object=try? JSONSerialization.jsonObject(with:bytes) as? Map {usage.read(object)}
             text = try Wire.extract(bytes,key:key)
             first = max(1,millis(start))
         }
         try Task.checkCancellation()
         guard !text.trim.isEmpty else { throw Problem("模型回复为空，请检查模型和接口协议。") }
-        return ResultText(text:text.trim,first:first,elapsed:millis(start))
+        return ResultText(text:text.trim,first:first,elapsed:millis(start),usage:usage)
     }
 }
+#if TRANSPORT_FIXTURES
 enum Brain {
     static func context(task: String, instructions: String, memory:[Turn], steps:[String],
                         scene:String, image:Data?) -> ContextPacket {
@@ -206,5 +209,4 @@ enum Brain {
         return ContextPacket(instructions:system,request:payload,image:image)
     }
 }
-
 #endif

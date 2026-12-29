@@ -33,7 +33,7 @@ struct SpeechBoundary {
             .filter{!$0.isWhitespace}.lowercased()
     }
     static func isStop(_ text:String) -> Bool {
-        ["停止","停下","停一下","停止操作","停止执行","停止任务","取消任务","取消操作","别执行了","stop"].contains(key(text))
+        ["停","停止","停下","停一下","停止操作","停止执行","停止任务","取消任务","取消操作","别执行了","stop"].contains(key(text))
     }
     mutating func level(_ value:Double,at now:Double) {
         if value>0.42 {loudAt=now}

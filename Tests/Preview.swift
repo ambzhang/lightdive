@@ -19,6 +19,15 @@ import AppKit
     }
     static func run() {
         let p=Pilot(load:false)
+        if CommandLine.arguments.contains("--connections") {
+            let language=Bundle.main.preferredLocalizations.first?.hasPrefix("en")==true ? "en":"zh"
+            render(AnnotationSample(english:language=="en"),680,308,"marks-"+language)
+            render(SettingsPane(session:p,close:{}),484,478,"settings-"+language)
+            p.online.enabled=true
+            render(SettingsPane(session:p,close:{}),484,478,"model-"+language)
+            NSApp.terminate(nil)
+            return
+        }
         let mac=MacDevice()
         let launch=LaunchRequest.parse("打开钉钉给测试联系人发消息说你好",lookup:mac.bundleID(for:))
         print("Launch lookup",launch?.name ?? "unknown",launch?.bundle ?? "none",launch?.followUp.isEmpty == false)
@@ -39,5 +48,54 @@ import AppKit
         render(SettingsPane(session:p,close:{}),484,478,"settings")
         p.settingsTab=3
         render(SettingsPane(session:p,close:{}),484,478,"history")
+    }
+}
+
+private struct AnnotationSample:View {
+    let english:Bool
+    @MainActor var overlay:NSImage {
+        let view=MarksView(frame:NSRect(x:0,y:0,width:680,height:308))
+        view.items=[
+            .init(action:"circle",x:783,y:54,x2:978,y2:234,color:"#18DFAC"),
+            .init(action:"arrow",x:752,y:557,x2:868,y2:247,color:"#18DFAC"),
+            .init(action:"reply",text:english ? "Save your note here.":"点这里保存这条便签。",x:780,y:142,color:"#40F3C0")
+        ]
+        let image=NSImage(size:view.bounds.size)
+        image.lockFocus()
+        if let context=NSGraphicsContext.current {
+            context.cgContext.translateBy(x:0,y:308)
+            context.cgContext.scaleBy(x:1,y:-1)
+            let flipped=NSGraphicsContext(cgContext:context.cgContext,flipped:true)
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current=flipped
+            view.draw(view.bounds)
+            NSGraphicsContext.restoreGraphicsState()
+        }
+        image.unlockFocus()
+        return image
+    }
+    var body:some View {
+        VStack(alignment:.leading,spacing:0) {
+            HStack(spacing:10) {
+                Image(systemName:"square.and.pencil").font(.system(size:19))
+                Text(english ? "Notes":"便签").font(.system(size:16,weight:.semibold))
+                Spacer()
+                Text(english ? "Save":"保存便签").foregroundColor(.white).font(.system(size:14,weight:.semibold))
+                    .frame(width:100,height:34).background(Color(red:0.17,green:0.27,blue:0.78),in:RoundedRectangle(cornerRadius:10))
+            }.padding(.horizontal,31).frame(height:88)
+            Divider()
+            VStack(alignment:.leading,spacing:14) {
+                Text(english ? "Weekend plans":"周末计划").font(.system(size:23,weight:.bold)).padding(.bottom,5)
+                ForEach(english ? ["Choose a walking route","Bring a camera and water"]:["选一条适合散步的路线","带上相机和水"],id:\.self){row in
+                    HStack(spacing:10){
+                        Image(systemName:"circle").foregroundStyle(Color.gray)
+                        Text(row).font(.system(size:16))
+                    }
+                }
+            }.padding(.leading,34).padding(.top,33)
+            Spacer()
+        }.frame(width:680,height:308).foregroundStyle(Color(red:0.10,green:0.13,blue:0.20))
+        .background(Color(red:0.96,green:0.97,blue:0.99)).overlay(Image(nsImage:overlay))
+        .clipShape(RoundedRectangle(cornerRadius:20))
     }
 }

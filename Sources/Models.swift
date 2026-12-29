@@ -17,7 +17,6 @@ extension String {
 func tick() -> Double { ProcessInfo.processInfo.systemUptime }
 func millis(_ from: Double) -> Int { max(0, Int((tick() - from) * 1000)) }
 
-#if TRANSPORT_FIXTURES
 enum Provider: String, Codable, CaseIterable, Identifiable {
     case responses, chat, claude, gemini, ollama
     var id: String { rawValue }
@@ -126,7 +125,6 @@ enum Vault {
         guard rc == errSecSuccess else { throw Problem("钥匙串写入失败（\(rc)）。请检查系统权限。") }
     }
 }
-#endif
 enum Kind: String, Codable, CaseIterable {
     case answer, done, ask, point, box, arrow, note, click, doubleClick, rightClick, move, drag, scroll, type, key, open, wait
     var marking: Bool { [.point,.box,.arrow,.note].contains(self) }

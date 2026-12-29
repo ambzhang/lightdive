@@ -13,6 +13,8 @@ func expect(_ truth:Bool,_ label:String) throws {
         do {
             let args=Array(CommandLine.arguments.dropFirst())
             if args.first=="--background-receiver" {BackgroundPractice.receive()}
+            if args.first=="--loopback",args.count==2,let port=Int(args[1]) {try await checkLoopback(port);return}
+            if args.first=="--session" {try await checkSessionCore();print("PASS",checks);return}
             if args.first=="--vocabulary" {try await vocabularyChecks();print("PASS",checks);return}
             if args.first=="--automation" {try await automationChecks();print("PASS",checks);return}
             if args.first=="--background-practice" {try await BackgroundPractice.run();return}
@@ -48,6 +50,7 @@ func expect(_ truth:Bool,_ label:String) throws {
             try messageChecks()
             try hitChecks()
             try await chatReplay("",phrases:["打开微信","给第一个对话发消息","你好"])
+            try await checkSessionCore()
             try await localChecks()
             try await liveChecks()
             try await transitions()

@@ -199,22 +199,63 @@ struct EscapePair {
     }
 }
 
+extension SpeakKey {
+    func held(_ event:NSEvent)->Bool? {
+        switch self {
+        case .f8:
+            guard event.type == .keyDown || event.type == .keyUp,event.keyCode==kVK_F8,!event.isARepeat else {return nil}
+            return event.type == .keyDown
+        case .right:
+            guard event.type == .flagsChanged,event.keyCode==kVK_RightControl else {return nil}
+            return event.modifierFlags.contains(.control)
+        case .pair:
+            guard event.type == .flagsChanged else {return nil}
+            return event.modifierFlags.intersection([.control,.option,.command,.shift]) == [.control,.option]
+        case .back,.forward:
+            guard event.type == .otherMouseDown || event.type == .otherMouseUp,
+                  event.buttonNumber==(self == .back ? 3:4) else {return nil}
+            return event.type == .otherMouseDown
+        }
+    }
+}
 /// Passive monitors leave the event with the foreground application.
 @MainActor final class ListenShortcut {
     private var monitors=[Any]()
     private var pair=EscapePair()
     private func observe(_ event:NSEvent,_ pilot:Pilot) {
         guard event.cgEvent?.getIntegerValueField(.eventSourceUserData) != Input.tag else {return}
+        if pilot.online.push,let held=(pilot.online.speakKey ?? .f8).held(event) {
+            pilot.push(held);return
+        }
+        if event.type != .keyDown {return}
+        if event.keyCode==kVK_Return,pilot.pending != nil,!event.isARepeat,
+           event.modifierFlags.intersection([.control,.option,.command,.shift]) == [.control,.option,.shift] {
+            pilot.decide(true);return
+        }
+        if event.keyCode==kVK_F9,event.modifierFlags.intersection([.control,.option,.command,.shift]) == [.control,.option,.shift] {
+            if !event.isARepeat {pilot.toggleTaskPause()}
+            return
+        }
         let plain=event.modifierFlags.intersection([.option,.command,.control,.shift]).isEmpty
-        if pair.press(escape:pilot.listening && plain && event.keyCode==kVK_Escape,
-                      repeating:event.isARepeat,at:event.timestamp) {pilot.pauseDictation()}
+        if pair.press(escape:(pilot.listening || pilot.activeCloud) && plain && event.keyCode==kVK_Escape,
+                      repeating:event.isARepeat,at:event.timestamp) {if pilot.activeCloud {pilot.stop()} else {pilot.pauseDictation()}}
     }
     func install(for pilot:Pilot) {
         remove()
-        if let global=NSEvent.addGlobalMonitorForEvents(matching:.keyDown,handler:{ [weak self,weak pilot] e in
+        if let manual=NSEvent.addGlobalMonitorForEvents(matching:[.leftMouseDown,.rightMouseDown,.otherMouseDown,.keyDown,.scrollWheel],handler:{ [weak pilot] event in
+            guard let cg=event.cgEvent,cg.getIntegerValueField(.eventSourceUserData) != Input.tag,
+                  cg.getIntegerValueField(.eventSourceUnixProcessID) != Int64(Desktop.myPID) else {return}
+            MainActor.assumeIsolated {
+                if pilot?.online.push==true,(pilot?.online.speakKey ?? .f8).held(event) != nil {return}
+                if event.type == .keyDown,event.keyCode==kVK_F9,event.modifierFlags.contains([.control,.option,.shift]) {return}
+                pilot?.manualInput()
+            }
+        }) {monitors.append(manual)}
+        let keys:NSEvent.EventTypeMask=[.keyDown,.keyUp,.flagsChanged,.otherMouseDown,.otherMouseUp]
+        if let global=NSEvent.addGlobalMonitorForEvents(matching:keys,handler:{ [weak self,weak pilot] e in
             MainActor.assumeIsolated {if let pilot {self?.observe(e,pilot)}}
         }) {monitors.append(global)}
-        if let local=NSEvent.addLocalMonitorForEvents(matching:.keyDown,handler:{[weak self,weak pilot] e in
+        if let local=NSEvent.addLocalMonitorForEvents(matching:keys,handler:{[weak self,weak pilot] e in
             MainActor.assumeIsolated {if let pilot {self?.observe(e,pilot)}}
             return e
         }) {monitors.append(local)}

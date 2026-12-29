@@ -2,11 +2,34 @@
 
 [简体中文](README.md) · English · [Apache-2.0](LICENSE)
 
-Control your Mac by voice. Lightdive transcribes speech, finds a window and locates controls on your device. When several buttons match, say “second” or click a numbered option. Say “stop” to interrupt a running task.
+Control your Mac by voice. By default Lightdive transcribes speech, finds a window and locates controls on your device. When several buttons match, say “second” or click a numbered option. Say “stop” to interrupt a running task.
 
-**0.6.0 development build** · macOS 14 or later · Intel x86_64 · Swift / AppKit / SwiftUI
+**0.7.0 development build** · macOS 14 or later · Intel x86_64 · Swift / AppKit / SwiftUI
 
 ![Lightdive walkthrough showing a spoken command, numbered choices, the click result and the double-Esc shortcut](docs/guide-en.gif)
+
+## Offline by default, online by choice
+
+The Intel application bundle includes bilingual speech and a local Qwen model. First launch needs neither an account nor a key. Open **Settings → Online**, choose a service, vision model and dictation method, then **Save and enable**. Returning to **Offline** takes effect immediately. The app remembers your selection.
+
+| Service | Connection | Dictation |
+| --- | --- | --- |
+| OpenAI | API key and a vision model ID | On device, streaming, speech segments, GPT Live |
+| DeepSeek | API key and a model supporting vision and tools | On device, DeepSeek speech |
+| ChatGPT · Codex CLI | Select the official CLI executable and sign in with ChatGPT in a browser | On device |
+| Custom Responses / Chat Completions | Compatible base URL, model ID and key. Loopback servers can use HTTP | On device |
+
+Dictation stays on the Mac by default. **Save and test sample** sends a generated red circle and a color question and reports the answer and time. The sample test accesses no desktop images and executes no model actions. Check that the model identifies a red circle. Provider charges can apply.
+
+[Execution, compatibility and privacy](docs/online.md#english) · [Online execution](Sources/OnlinePilot.swift) · [Streaming protocol](Sources/OnlineWire.swift)
+
+### Answers beside the target
+
+Say “Circle Save” to locate a button without pressing it. Use “Clear marks”, “Restore marks” or “Repeat answer”. Right-click the waveform to copy or recall a reply. The overlay lets clicks pass through to the original window.
+
+![Lightdive overlay and floating reply on a sample note](docs/marks-en.png)
+
+[SayHand feature coverage and differences](docs/feature-map.md#english)
 
 ### Follow the demo
 
@@ -105,7 +128,7 @@ Targeted clicks use Apple's undocumented `CGEventSetWindowLocation` interface. B
 
 ## Privacy and real actions
 
-Speech, OCR and intent processing run locally. Cloud transcription clients are excluded from the regular build. Web searches, messages and other actions can still use the target app’s network connection. Speech recognition can make mistakes. Commands may send messages or delete content immediately. Stopping a task does not undo completed actions.
+Offline mode processes speech, OCR and intent locally. Online mode sends the task, conversation context, preferences and task window images to your provider. Cloud dictation sends audio. GPT Live continuously sends microphone audio while listening. Web searches, messages and other actions can still use the target app’s network connection. Speech recognition can make mistakes. Commands may send messages or delete content immediately. Stopping a task does not undo completed actions.
 
 Local logs in `~/Library/Logs/LightCue/` contain step metadata, app identifiers, match counts and timings. Keep personal logs, account details and chat screenshots out of public issues.
 
@@ -113,6 +136,7 @@ Local logs in `~/Library/Logs/LightCue/` contain step metadata, app identifiers,
 
 ```bash
 bash check-local.sh
+python3 Tests/OnlineMock.py
 .build/local-tests --live
 .build/local-tests --ocr
 .build/local-tests --speed

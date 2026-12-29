@@ -201,7 +201,7 @@ final class CommandPanel:NSPanel {
     @objc func options(){openSettings(0)}
     func openSettings(_ tab:Int) {
         if let settings {settings.makeKeyAndOrderFront(nil);return}
-        returnToVoice=pilot.listening;pilot.stop(silent:true);pilot.settingsTab=tab
+        returnToVoice=pilot.listening || pilot.online.push;listenShortcut.remove();pilot.stop(silent:true);pilot.settingsTab=tab
         hidden=true;hud.orderOut(nil)
         prior = try? Desktop.front()
         let w = NSWindow(contentRect:NSRect(x:0,y:0,width:484,height:478),styleMask:[.titled,.closable,.miniaturizable],backing:.buffered,defer:false)
@@ -244,6 +244,10 @@ final class CommandPanel:NSPanel {
             }
             RunLoop.main.run()
             return
+        }
+        if CommandLine.arguments.dropFirst().first=="--check-annotations" {
+            do {try SessionMarks.practice();exit(0)}
+            catch {print(error.localizedDescription);exit(1)}
         }
         if CommandLine.arguments.contains("--check-permissions") {
             print("accessibility=\(Access.control) screen=\(Access.screen) microphone=\(Voice.mic)")

@@ -233,7 +233,7 @@ actor DecoderPool {
         let token=generation
         guard await AVCaptureDevice.requestAccess(for:.audio) else {throw Problem("请允许轻指使用麦克风。")}
         guard token==generation else {throw CancellationError()}
-        let audio=AVAudioEngine(),node=audio.inputNode,format=node.outputFormat(forBus:0)
+        let audio=AVAudioEngine(),node=try AudioInput.node(audio),format=node.outputFormat(forBus:0)
         let encoder=try PCMEncoder(format,rate:16000)
         let (chunks,writer)=AsyncStream<Data>.makeStream()
         node.installTap(onBus:0,bufferSize:2048,format:format){[weak self] buffer,_ in

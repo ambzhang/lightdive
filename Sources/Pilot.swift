@@ -15,7 +15,7 @@ struct Confirmation {
     @Published var typing=false
     @Published var micLive=false
     let meter=Meter()
-    private var wantsVoice=false
+    var wantsVoice=false
     private var resumeTask:Task<Void,Never>?
     private var clearTask:Task<Void,Never>?
     private var dispatched=false
@@ -50,11 +50,11 @@ struct Confirmation {
     private var opening=false
     private var visualRoutes=[String]()
     private var lastVision:(pid:pid_t,id:CGWindowID?,name:String,frame:Data,hits:[LocalOption],time:Double)?
-    private var dialogue=Dialogue()
+    var dialogue=Dialogue()
     private enum MissingText {case input, search, web}
     private var followUp:(kind:MissingText,window:Scene?,rest:[String],offset:Int)?
     private var scroll:QuickPlan.Scroll?
-    private var speechToken=UUID()
+    var speechToken=UUID()
     private var boundary=SpeechBoundary()
     private var endTask:Task<Void,Never>?
     private var voiceIssue:String?
@@ -76,6 +76,10 @@ struct Confirmation {
     var releaseKeyboard:()->Void={}
     @Published var draft = ""
     @Published var reply = ""
+    @Published var floatingReply=false
+    @Published var lastPlate:DesktopStep?
+    var plateScope:WindowScope?
+    @Published var taskPaused=false
     @Published var prompt = ""
     @Published var status = ""
     @Published var error = false
@@ -93,7 +97,7 @@ struct Confirmation {
         choices=[]
         callback.resume(returning:index)
     }
-    private func pick(_ title:String,_ labels:[String],always:Bool=false,line:Int=#line) async throws ->Int {
+    func pick(_ title:String,_ labels:[String],always:Bool=false,line:Int=#line) async throws ->Int {
         try Task.checkCancellation()
         guard !labels.isEmpty else {throw Problem("当前窗口没有可选项。")}
         if labels.count==1 && !always {return 0}
@@ -133,9 +137,27 @@ struct Confirmation {
     var beforeInput:()->Void = {}
     var afterInput:()->Void = {}
     var moveAside:(CGPoint)->Void = {_ in}
-    private let device:any Device
-    private let voice:any SpeechInput
-    private var current = UUID()
+    let device:any Device
+    var voice:any SpeechInput
+    @Published var online=OnlineSettings()
+    let archive=ScreenMemory()
+    let marks=SessionMarks()
+    var takeover=0
+    var lastTouch = -Double.infinity
+    var pushDown=false
+    var pushFinish:Task<Void,Never>?
+    var queuedRevision:String?
+    var cloudContext:String?
+    var activeCloud=false
+    var cloudWaiting=false
+    var cloudTrail=[String]()
+    var cloudVoice=false
+    var grip:CGPoint?
+    var rightGrip=false
+    var liveKey:(UUID,String)?
+    var channel:ModelChannel?
+    var sessionNotes=[String]()
+    var current = UUID()
     private var work:Task<Void,Never>?
     private var resolve:CheckedContinuation<Bool,Never>?
     private var useLocal:Bool {
@@ -162,7 +184,7 @@ struct Confirmation {
         info["elapsedMs"]=String(millis(began))
         journal.write(current,event,info)
     }
-    private let prefs:UserDefaults
+    let prefs:UserDefaults
     init(load:Bool = true,device:(any Device)?=nil,prefs:UserDefaults = .standard,voice:(any SpeechInput)?=nil,journal:OperationLog?=nil) {
         self.voice=voice ?? OfflineSpeech()
         self.device=device ?? MacDevice()
@@ -181,6 +203,9 @@ struct Confirmation {
             journal.write(launchID,.launch)
         }
         guard load else {return}
+        online=OnlineSettings.load(prefs)
+        if online.remember {_=SavedExchange.read(prefs)}
+        self.device.feed?.archive=online.enabled && online.film==false ? nil:archive
         prefs.register(defaults:["maxEdge":1280,"delay":300,"language":"zh-CN","readAloud":false,"local":true])
     }
     #if TRANSPORT_FIXTURES
@@ -202,12 +227,15 @@ struct Confirmation {
     #endif
     func reset() {
         stop(silent:true)
+        archive.clear();marks.clear();lastPlate=nil;plateScope=nil;sessionNotes=[];cloudContext=nil;cloudTrail=[];queuedRevision=nil
         dialogue=Dialogue();scroll=nil;lastAppTerm=nil;selectedAlias=nil;destinations=DestinationChoices()
         memory.removeAll();reply = "";draft = "";prompt = "";error = false;status = ""
         focus += 1
     }
-    private func cancelExecution() {
-        releaseKeys()
+    private func cancelExecution(keepMarks:Bool=false) {
+        channel?.close();channel=nil;activeCloud=false;cloudWaiting=false
+        releaseMouse();releaseKeys();if !keepMarks {marks.clear()};floatingReply=false;taskPaused=false
+        device.feed?.stop()
         cancelPreparation();lastVision=nil
         if busy {
             checkpoint(dispatched ? .uncertain:.cancelled)
@@ -220,19 +248,21 @@ struct Confirmation {
         device.clear()
         busy=false;dispatched=false
     }
-    func stop(silent:Bool=false) {
+    func stop(silent:Bool=false,keepMarks:Bool=false) {
         let uncertain=dispatched
         dialogue.awaitingBody=false
         wantsVoice=false;resumeTask?.cancel();voiceIssue=nil
-        cancelExecution();stopInput()
-        if !silent {status="已停止";error=false;dialogue.draft=nil}
+        pushFinish?.cancel();pushDown=false;queuedRevision=nil
+        liveKey=nil
+        cancelExecution(keepMarks:keepMarks);stopInput()
+        if !silent {status="已停止";error=false;dialogue.draft=nil;cloudContext=nil}
         if uncertain {reply="已尝试发送，结果尚未核实。为避免重复，不会重发。";draft=""}
     }
     func dismiss() {dialogue=Dialogue();stop(silent:true);typing=false;draft="";reply="";status="";hide()}
     func decide(_ yes:Bool) {
         let c = resolve;resolve = nil;pending = nil;c?.resume(returning:yes)
     }
-    private func ask(_ title:String, _ detail:String, _ button:String, offerRemember:Bool=false) async throws {
+    func ask(_ title:String, _ detail:String, _ button:String, offerRemember:Bool=false) async throws {
         try Task.checkCancellation()
         rememberSharing=false
         pending = Confirmation(title:title,detail:detail,button:button,allowRemember:offerRemember)
@@ -242,7 +272,7 @@ struct Confirmation {
         try Task.checkCancellation()
     }
     func startListening() {
-        guard !busy,!listening else {return}
+        guard !busy,!listening,!online.push || pushDown else {return}
         resumeTask?.cancel();typing=false;wantsVoice=true
         releaseKeyboard()
         voice.stop()
@@ -251,7 +281,7 @@ struct Confirmation {
     func typeInstead() {
         let text = listening ? draft : ""
         let pendingBody=dialogue.awaitingBody,pendingText=followUp,retry=busy ? nil:resumePoint
-        stop(silent:true);dialogue.awaitingBody=pendingBody;followUp=pendingText;reply="";status="";error=false;draft=text
+        stop(silent:true,keepMarks:true);dialogue.awaitingBody=pendingBody;followUp=pendingText;reply="";floatingReply=false;status="";error=false;draft=text
         resumePoint=retry
         typing=true;focusKeyboard();focus+=1
     }
@@ -281,13 +311,15 @@ struct Confirmation {
     }
     // A recognition session can span multiple foreground actions and vice versa.
     // Its generation must not be used as the cancellation token of the active task.
-    private func listen(){
+    func listen(){
         guard wantsVoice,!listening,!typing else {return}
+        if online.push && !pushDown {return}
         let token=UUID()
         speechToken=token;listening=true;draft="";boundary=SpeechBoundary()
         Task {
             do {
                 guard speechToken==token,listening else {return}
+                try prepareVoice()
                 try await voice.listen(locale:prefs.string(forKey:"language") ?? "zh-CN",onLevel:{[weak self] strength in
                     guard let self,self.speechToken==token else {return}
                     if !self.micLive {self.micLive=true}
@@ -303,6 +335,11 @@ struct Confirmation {
                     if self.draft != text {
                         if !self.busy {self.clearTask?.cancel();self.clearResult(keepReplyContext:true)}
                         self.draft=text
+                        if self.busy,self.activeCloud,(Self.revision(text) || self.cloudWaiting),self.queuedRevision==nil {
+                            self.queuedRevision=self.prompt
+                            self.cancelExecution()
+                            self.status="听取更正"
+                        }
                         if !self.busy && !self.dialogue.awaitingBody && self.followUp==nil {
                             self.preview(text)
                         }
@@ -337,12 +374,12 @@ struct Confirmation {
             }
         }
     }
-    private func stopInput() {
+    func stopInput() {
         if !busy {cancelPreparation()}
         speechToken=UUID();endTask?.cancel();endTask=nil
         listening=false;micLive=false;meter.reset();voice.stop()
     }
-    private func endVoice(_ message:String?) {
+    func endVoice(_ message:String?) {
         guard listening else {return}
         let command=draft.trim
         speechToken=UUID();endTask?.cancel();endTask=nil
@@ -354,15 +391,31 @@ struct Confirmation {
             else {status="听写已暂停";error=true;reply=message}
             return
         }
-        if command.isEmpty {if !busy {cancelPreparation()};resume(after:180);return}
+        if online.push && !pushDown {wantsVoice=false;voice.stop();micLive=false;meter.reset()}
+        if command.isEmpty {queuedRevision=nil;if !busy {cancelPreparation()};resume(after:180);return}
         // Re-arm immediately, including while waiting for a window or voice selection.
         listen()
         if SpeechBoundary.isStop(command) {
+            queuedRevision=nil;cloudContext=nil
             let uncertain=dispatched
             dialogue.draft=nil
             cancelExecution()
             reply=uncertain ? "已尝试发送，尚未核实结果，不会重发。" : "已停止"
             error=false;status="";settle()
+            return
+        }
+        if resolve != nil {
+            let key=SpeechBoundary.key(command)
+            if ["确认","确认执行","同意","可以","是","继续","yes","confirm"].contains(key) {decide(true);return}
+            if ["不要","取消","拒绝","no","cancel"].contains(key) {decide(false);return}
+        }
+        if let previous=queuedRevision {
+            queuedRevision=nil
+            if ["取消","算了","不要了"].contains(SpeechBoundary.key(command)) {
+                cloudContext=nil;reply="已停止";status="";settle();return
+            }
+            cloudContext=previous+"\n"+cloudTrail.joined(separator:"\n")
+            execute(command,source:"voice")
             return
         }
         if choiceCallback != nil {
@@ -379,14 +432,14 @@ struct Confirmation {
 
     func clearResult(keepReplyContext:Bool=false){
         if !keepReplyContext {dialogue.awaitingBody=false}
-        reply="";status="";error=false
+        floatingReply=false;reply="";status="";error=false
     }
     private func settle(){
         clearTask?.cancel()
         if let issue=voiceIssue {
             voiceIssue=nil;reply=[reply,issue].filter{!$0.isEmpty}.joined(separator:"\n");error=true
         }
-        if !reply.isEmpty && !error && !dialogue.awaitingBody && followUp==nil {
+        if !reply.isEmpty && !error && !dialogue.awaitingBody && followUp==nil && cloudContext==nil {
             let ms=min(16000,max(4000,reply.count*85))
             clearTask=Task { [weak self] in
                 try? await Task.sleep(for:.milliseconds(ms))
@@ -417,7 +470,8 @@ struct Confirmation {
         historyAtStart=history.first?.id
         trace(.start,["source":source,"parent":parent,"session":launchID.uuidString])
         typing=false;releaseKeyboard();dispatched=false
-        prompt=command;reply="";busy=true;status="准备中";error=false;device.clear()
+        device.feed?.archive=online.enabled && online.film==false ? nil:archive
+        prompt=command;reply="";floatingReply=false;busy=true;status="准备中";error=false;device.clear()
         work=Task {
             do {
                 if let prepared {
@@ -472,7 +526,7 @@ struct Confirmation {
         }
     }
     func demo() {guard !busy else {return};draft = "标记鼠标";submit()}
-    private func record(_ t:Timing) {
+    func record(_ t:Timing) {
         guard !Task.isCancelled else {return}
         history.insert(t,at:0);history=Array(history.prefix(50))
         trace(.summary,["route":t.route,"ms":String(t.total)])
@@ -481,7 +535,7 @@ struct Confirmation {
         memory.append(Turn(user:q,assistant:answer))
         memory = Array(memory.suffix(4))
     }
-    private func finish(_ message:String,_ info:String,save:Bool=true) {
+    func finish(_ message:String,_ info:String,save:Bool=true) {
         reply = message;status = info
         if save {remember(prompt,message)}
         // Do not let synthesised replies become commands or interrupt a follow-up.
@@ -492,7 +546,7 @@ struct Confirmation {
         }
     }
     /// Never substitute whichever other application happens to be visible during launch.
-    private func waitForWindow(_ target:LaunchRequest) async throws {
+    func waitForWindow(_ target:LaunchRequest) async throws {
         status = "等待\(target.name)窗口"
         let began=tick(),deadline=began+8
         var prior:Scene?
@@ -508,7 +562,7 @@ struct Confirmation {
         }
         throw Problem("未等到「\(target.name)」的前台窗口。请把它切到前台，确认已登录且窗口未最小化，再重试。")
     }
-    private func activate(_ target:LaunchRequest,_ command:String,openOnly:Bool=false) async throws {
+    func activate(_ target:LaunchRequest,_ command:String,openOnly:Bool=false) async throws {
         let visible=(try? device.scene()).map { $0.bundle==target.bundle && device.valid($0) } ?? false
         trace(.activate,["bundle":target.bundle,"front":String(visible)])
         if !visible {
@@ -524,7 +578,7 @@ struct Confirmation {
             try await waitForWindow(target)
         }
     }
-    private func findApplication(_ name:String) async throws -> String {
+    func findApplication(_ name:String) async throws -> String {
         if let bundle=device.bundleID(for:name) {return bundle}
         status="聚焦搜索 · "+name
         await device.refreshApplications()
@@ -692,6 +746,11 @@ struct Confirmation {
         return true
     }
     private func run(_ command:String,_ token:UUID) async throws {
+        if !dialogue.awaitingBody,followUp==nil,try await personalCommand(command) {return}
+        if online.enabled,followUp==nil,!dialogue.awaitingBody,cloudEligible(command) {
+            try await onlineGoal(command,token)
+            return
+        }
         #if TRANSPORT_FIXTURES
         try await performGoal(command,token,interpret:false)
         #else
@@ -904,7 +963,18 @@ struct Confirmation {
             }
         }
     #else
-        let decision=prepared
+        var decision=prepared
+        if online.enabled,let profile=online.connection,prepared==nil,Action.messaging(raw),!dialogue.awaitingBody {
+            let last=Dialogue.channel(dialogue.app,lookup:device.bundleID(for:))
+            let packet=MessageIntent.packet(raw,app:explicit?.name,last:last,front:foreground,draft:candidate.draft,pending:dialogue.draft)
+            let out=try await onlineRead(packet,profile)
+            if let plan=MessageIntent.read(out.text) {
+                if plan.intent=="answer",let answer=plan.answer {finish(answer,"在线");return}
+                if let note=plan.draft(request:raw,local:candidate.draft,pending:dialogue.draft,channel:explicit?.name ?? last ?? foreground) {
+                    decision=candidate.bind(note)
+                }
+            }
+        }
     #endif
         dialogue=candidate
         var command=raw
@@ -1126,6 +1196,7 @@ struct Confirmation {
         }
         #else
         if let delivery {try await runOfflineDelivery(delivery)}
+        else if online.enabled {try await onlineGoal(command,token)}
         else if let explicit,let scene=try? device.scene(),try await screenGoal(explicit.followUp,scene:scene,command:command,start:start) {return}
         else if interpret,Intent.needsPlanner(raw),LocalPlanner.file != nil {
             status="正在理解指令"
@@ -1151,7 +1222,7 @@ struct Confirmation {
         else {reply = raw;status = "回答中 · 首字 \(first) ms"}
     }
     #endif
-    private func apply(_ a:Action,_ s:Scene,_ command:String) async throws -> String? {
+    func apply(_ a:Action,_ s:Scene,_ command:String) async throws -> String? {
         try a.validate()
         trace(.action,["kind":a.action.rawValue,"bundle":s.bundle])
         if a.action != .open {
@@ -1206,6 +1277,7 @@ struct Confirmation {
                          "position":message.position?.index.map(String.init) ?? ""])
         prompt="给"+proposed.recipient+"发消息「"+body+"」"
         guard device.control else {throw Problem("请先在系统设置中允许轻指使用辅助功能。")}
+        if online.enabled,online.ask {try await ask("确认操作",prompt,"确认")}
         try await activate(app,command)
         try Task.checkCancellation()
         dialogue.app=app
@@ -1421,6 +1493,10 @@ struct Confirmation {
             sample=await device.observe(flow,in:scene)
             try Task.checkCancellation()
         }
+        let needsVision=sample.map{flow.stage != .list && !flow.isReady($0)} ?? true
+        if online.enabled,device.screen,device.valid(scene),needsVision {
+            if let observed=try await onlineObservation(flow,scene) {sample=observed}
+        }
         if let sample,!sample.contactTitles.isEmpty,scene.bundle==flow.bundle,device.valid(scene) {
             learnContacts(sample.contactTitles)
         }
@@ -1621,6 +1697,8 @@ private extension Pilot {
     }
 
 
+}
+extension Pilot {
     func locateControl(_ name:String,in scene:Scene,enumerate:Bool=false,field:Bool=false) async throws ->LocalOption? {
         let hint=TargetHint(name)
         let symbol=field || enumerate ? nil:ControlSymbol(hint.label)
@@ -1839,7 +1917,7 @@ private extension Pilot {
 }
 
 
-@MainActor private extension Pilot {
+@MainActor extension Pilot {
     func cancelPreparation() {
         leadWork?.cancel();leadWork=nil;lead=nil;opening=false
         previewJob?.cancel();previewJob=nil
@@ -2151,7 +2229,7 @@ private extension Pilot {
 }
 
 @MainActor extension Pilot {
-    private func refreshVocabulary() {
+    func refreshVocabulary() {
         guard let recognizer=voice as? OfflineSpeech else {return}
         recognizer.vocabulary.set(SpeechWords.make(personal:personalWords,aliases:appAliases,installed:Desktop.installedNames,
                                                    contacts:contactWords.active))
@@ -2224,7 +2302,7 @@ private extension Pilot {
         saveAlias(AppAlias(heard:heard.trim,name:app.name,bundle:app.bundle))
         return true
     }
-    private func spokenApplication(_ text:String)->LaunchRequest? {
+    func spokenApplication(_ text:String)->LaunchRequest? {
         var chosen:LaunchRequest?
         let parsed=LaunchRequest.parse(text) { term in
             chosen=AppAlias.application(term,aliases:appAliases,lookup:device.bundleID(for:))

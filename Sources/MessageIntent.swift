@@ -1,4 +1,3 @@
-#if TRANSPORT_FIXTURES
 import Foundation
 
 /// A text-only interpretation of the speaker's request, before opening, searching or typing.
@@ -78,5 +77,3 @@ struct MessageIntent:Decodable {
         }
     }
 }
-
-#endif

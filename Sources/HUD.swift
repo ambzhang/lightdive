@@ -47,14 +47,14 @@ struct Chip:ButtonStyle {
 }
 extension Pilot {
     var transcribing:Bool {listening && !draft.isEmpty}
-    var showingReply:Bool {!reply.isEmpty && !transcribing && waiting.isEmpty}
+    var showingReply:Bool {(!floatingReply || error) && !reply.isEmpty && !transcribing && waiting.isEmpty}
     var subtitle:String {
         if transcribing {return draft}
         if let next=waiting.last {return next}
         if busy {return prompt}
         return ""
     }
-    var expanded:Bool {!choices.isEmpty || typing || pending != nil || !subtitle.isEmpty || !reply.isEmpty}
+    var expanded:Bool {!choices.isEmpty || typing || pending != nil || !subtitle.isEmpty || showingReply}
     var panelWidth:CGFloat {
         if !choices.isEmpty {return 342}
         if pending != nil || typing {return 394}
@@ -142,6 +142,14 @@ struct HUD:View {
         Divider()
         Button("设置…"){session.setup(0)}.disabled(session.busy)
         Button("最近操作"){session.setup(3)}.disabled(session.busy)
+        if session.activeCloud {
+            Button(session.taskPaused ? "继续任务":"暂停任务"){session.toggleTaskPause()}
+        }
+        if let text=session.lastPlate?.text {
+            Button("再显示刚才的回复"){session.recallPlate()}.disabled(session.busy)
+            Button("复制上次回复"){NSPasteboard.general.clearContents();NSPasteboard.general.setString(text,forType:.string)}
+        }
+        Button("清除标注"){session.marks.erase("all");session.device.clear();session.floatingReply=false;session.clearResult(keepReplyContext:true)}.disabled(session.busy)
         Button("收起"){session.dismiss()}
         Button("退出轻指"){NSApp.terminate(nil)}
     }

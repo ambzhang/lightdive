@@ -113,6 +113,9 @@ final class VideoSink:NSObject,SCStreamOutput,SCStreamDelegate,@unchecked Sendab
     var simulated:((VideoSink)->Void)?
     #endif
     let text=TextFlights()
+    weak var archive:ScreenMemory?
+    private var archivedAt=0.0
+    func recentFrame(in scene:Scene)->VideoSink.Frame? {scope==WindowScope(scene) ? latest:nil}
     private var generation=UUID()
     private var worker:Task<Void,Never>?,watchdog:Task<Void,Never>?
     private var sink:VideoSink?
@@ -169,6 +172,14 @@ final class VideoSink:NSObject,SCStreamOutput,SCStreamDelegate,@unchecked Sendab
                 for await frame in output.frames {
                     guard !Task.isCancelled,let self,self.generation==token else {break}
                     self.frames+=1
+                    self.latest=frame
+                    if let archive=self.archive,frame.time-self.archivedAt>=0.14,self.purpose != .tracking {
+                        self.archivedAt=frame.time
+                        let jpeg=await Task.detached(priority:.utility) {
+                            frame.image().flatMap{try? ImageCodec.jpeg($0,quality:0.68)}
+                        }.value
+                        if let jpeg,!Task.isCancelled,self.generation==token {archive.add(jpeg,in:scene,at:frame.time)}
+                    }
                     switch self.purpose {
                     case .tracking:self.latest=frame
                     case .text:
