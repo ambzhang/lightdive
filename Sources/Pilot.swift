@@ -20,6 +20,28 @@ struct Confirmation {
     private var clearTask:Task<Void,Never>?
     private var dispatched=false
     private var moreSteps=false
+    private var progress:TaskProgress?
+    private var lastProgress:TaskProgress?
+    private var remaining=[String]()
+    private var missedControl:Scene?
+    private var resumePoint:(scene:Scene,parts:[String],offset:Int)?
+    private var stepActed=false
+    private func checkpoint(_ phase:TaskProgress.Phase) {
+        guard var currentStep=progress else {return}
+        currentStep.phase=phase
+        progress=currentStep
+        lastProgress=currentStep
+        trace(.checkpoint,currentStep.fields)
+    }
+    private func startStep(_ index:Int,_ count:Int) {
+        stepActed=false
+        missedControl=nil
+        let unverified=index>1 && (progress ?? lastProgress)?.unverifiedPointer==true
+        progress=TaskProgress(index,count,.working)
+        progress?.unverifiedPointer=unverified
+        checkpoint(.working)
+        trace(.step,["index":String(index),"count":String(count)])
+    }
     private var held=[CGKeyCode:(KeyStroke,Scene)]()
     private var keyWatcher:Task<Void,Never>?
     private var previewJob:Task<Void,Never>?
@@ -30,7 +52,7 @@ struct Confirmation {
     private var lastVision:(pid:pid_t,id:CGWindowID?,name:String,frame:Data,hits:[LocalOption],time:Double)?
     private var dialogue=Dialogue()
     private enum MissingText {case input, search, web}
-    private var followUp:(kind:MissingText,window:Scene?,rest:[String])?
+    private var followUp:(kind:MissingText,window:Scene?,rest:[String],offset:Int)?
     private var scroll:QuickPlan.Scroll?
     private var speechToken=UUID()
     private var boundary=SpeechBoundary()
@@ -155,6 +177,7 @@ struct Confirmation {
         refreshVocabulary()
         if let journal {
             history=journal.recent()
+            lastProgress=journal.lastProgress()
             journal.write(launchID,.launch)
         }
         guard load else {return}
@@ -186,7 +209,11 @@ struct Confirmation {
     private func cancelExecution() {
         releaseKeys()
         cancelPreparation();lastVision=nil
-        if busy {trace(.cancelled,["dispatched":String(dispatched)])}
+        if busy {
+            checkpoint(dispatched ? .uncertain:.cancelled)
+            trace(.cancelled,["dispatched":String(dispatched)])
+        }
+        progress=nil;remaining=[];resumePoint=nil;missedControl=nil
         current=UUID();followUp=nil;moreSteps=false;lastAppTerm=nil;selectedAlias=nil
         work?.cancel();work=nil
         clearTask?.cancel();waiting.removeAll();decide(false);chooseNumber(nil)
@@ -223,8 +250,9 @@ struct Confirmation {
     }
     func typeInstead() {
         let text = listening ? draft : ""
-        let pendingBody=dialogue.awaitingBody,pendingText=followUp
+        let pendingBody=dialogue.awaitingBody,pendingText=followUp,retry=busy ? nil:resumePoint
         stop(silent:true);dialogue.awaitingBody=pendingBody;followUp=pendingText;reply="";status="";error=false;draft=text
+        resumePoint=retry
         typing=true;focusKeyboard();focus+=1
     }
     func pauseDictation() {
@@ -383,6 +411,7 @@ struct Confirmation {
         clearTask?.cancel()
         let parent=(dialogue.awaitingBody || followUp != nil) ? current.uuidString:""
         current=token
+        progress=nil;remaining=[];missedControl=nil;stepActed=false
         selectedAlias=nil
         began=tick()
         historyAtStart=history.first?.id
@@ -400,9 +429,11 @@ struct Confirmation {
                 try await run(command,token)
                 guard current==token else {return}
                 let pending=dialogue.awaitingBody || followUp != nil || status=="待补充"
+                if progress?.phase != .verifiedSend {checkpoint(pending ? .waiting:.finished)}
                 trace(.finish,["result":pending ? "awaitingInput":"complete"])
             } catch {
                 guard current==token else {return}
+                checkpoint(dispatched ? .uncertain:(error is CancellationError ? .cancelled:.failed))
                 var fields=OperationLog.failure(error)
                 fields["dispatched"]=String(dispatched)
                 trace(error is CancellationError ? .cancelled:.failed,fields)
@@ -414,7 +445,19 @@ struct Confirmation {
                 else {
                     self.error=true;reply=error.localizedDescription;status="未完成"
                     if dispatched {reply="已尝试发送，未能核实结果，不会重复发送。"}
-                    else if !wantsVoice && draft.isEmpty {draft=command}
+                    else {
+                        if !stepActed,let scene=missedControl,!remaining.isEmpty,let progress {
+                            resumePoint=(scene,remaining,progress.index-1)
+                        }
+                        if let progress,progress.index>1 {
+                            reply="已执行前"+String(progress.index-1)+"步。"+reply
+                        }
+                        if resumePoint != nil {reply+=" 可以说「继续上次任务」。"}
+                        // A verified earlier send or click must not reappear in the retry draft.
+                        if !wantsVoice && draft.isEmpty {
+                            draft=remaining.isEmpty ? command:remaining.joined(separator:"，然后")
+                        }
+                    }
                 }
             }
             guard current==token else {return}
@@ -422,7 +465,7 @@ struct Confirmation {
                 trace(.observe,["method":"windowStream","frames":String(feed.frames)])
             }
             device.feed?.stop()
-            busy=false;work=nil;dispatched=false
+            busy=false;work=nil;dispatched=false;remaining=[];missedControl=nil;progress=nil
             if !waiting.isEmpty {execute(waiting.removeFirst(),source:"queue");return}
             if listening,!draft.isEmpty,!dialogue.awaitingBody,followUp==nil {preview(draft)}
             settle()
@@ -582,7 +625,7 @@ struct Confirmation {
         if ["输入","输入：","键入","写入","搜索","搜索一下","搜一下","上网搜索","在网上搜"].contains(bare) {
             let writing=["输入","输入：","键入","写入"].contains(bare)
             let web=bare.contains("网")
-            followUp=(writing ? .input:(web ? .web:.search),web ? nil:scene,[])
+            followUp=(writing ? .input:(web ? .web:.search),web ? nil:scene,[],0)
             finish(writing ? "要输入什么？":"要搜索什么？","待补充",save:false)
             return true
         }
@@ -631,10 +674,10 @@ struct Confirmation {
             let options=try await locate("",in:dialog,ocr:false)
             if options.count>1 {
                 let n=try await pick("请选择对话框中的操作",LocalOption.captions(options))
-                guard try await locate("",in:dialog,ocr:false)==options else {
+                let refreshed=try await locate("",in:dialog,ocr:false)
+                guard let item=ChoiceBinding.control(options[n],options,refreshed) else {
                     return try await localAction("显示选项",in:dialog,command:command,start:start)
                 }
-                let item=options[n]
                 result=try await apply(Action(action:.click,text:item.label,x:item.x,y:item.y),dialog,command)
                     ?? "已选择「"+item.label+"」"
             }
@@ -654,6 +697,36 @@ struct Confirmation {
         #else
         defer {if token==current {moreSteps=false}}
         let trimmed=dialogue.awaitingBody || followUp != nil ? Intent.clean(command):CommandsEN.normalize(Intent.clean(command))
+        let key=SpeechBoundary.key(trimmed)
+        let free = !dialogue.awaitingBody && followUp==nil
+        if free,["上次任务执行到哪了","刚才执行到哪了","上次任务进度","上次任务完成了吗"].contains(key) {
+            finish(lastProgress?.summary ?? "还没有任务记录。","本机",save:false)
+            return
+        }
+        let continuing=free && ["继续上次任务","重试这一步","继续刚才的操作"].contains(key)
+        if continuing,resumePoint==nil {
+            finish((lastProgress?.summary ?? "")+"没有可继续的步骤。","本机",save:false)
+            return
+        }
+        let retry=continuing ? resumePoint:nil
+        resumePoint=nil
+        if let retry {
+            if retry.scene.background,let input=retry.parts.first {
+                if try await windowAction(input,resume:retry.scene,offset:retry.offset) {return}
+                resumePoint=retry
+                finish("未找到刚才的后台窗口。","本机",save:false)
+                return
+            }
+            guard let live=try? device.scene(),live.pid==retry.scene.pid,live.bundle==retry.scene.bundle,
+                  live.id==retry.scene.id,device.valid(live) else {
+                resumePoint=retry
+                finish("请回到原来的窗口再说「继续上次任务」。","本机",save:false)
+                return
+            }
+            trace(.lookup,["method":"resumeStep","completed":String(retry.offset)])
+            try await runSteps(retry.parts,offset:retry.offset,token:token)
+            return
+        }
         if !dialogue.awaitingBody,followUp==nil {
             if try await windowAction(trimmed) {return}
             if let condition=ScreenCondition(trimmed) {
@@ -674,6 +747,8 @@ struct Confirmation {
         followUp=nil
         if let pending,!Dialogue.isTask(command) {
             let payload=DirectMessage.unquote(command.trim)
+            startStep(max(1,pending.offset),max(1,pending.offset)+pending.rest.count)
+            moreSteps = !pending.rest.isEmpty
             if let scene=pending.window,!device.valid(scene) {
                 throw Problem("原来的输入窗口已切换。")
             }
@@ -686,24 +761,35 @@ struct Confirmation {
                 let goal:DesktopGoal = pending.kind == .web ? .web(payload):.search(payload)
                 try await complete(goal,scene:pending.window,command:command,start:tick())
             }
+            if !pending.rest.isEmpty {checkpoint(.finished)}
             tasks=pending.rest
         } else {
             tasks=dialogue.awaitingBody || dialogue.draft?.body==nil && dialogue.draft != nil
                 ? [command] : Intent.tasks(trimmed)
         }
-        for (index,part) in tasks.enumerated() {
-            try Task.checkCancellation()
-            if index>0 {try await Task.sleep(for:.milliseconds(28));status="第 \(index+1) 步"}
-            moreSteps=index+1<tasks.count
-            trace(.step,["index":String(index+1),"count":String(tasks.count)])
-            try await performGoal(part,token,interpret:true)
-            try Task.checkCancellation()
-            if followUp != nil {followUp?.rest=Array(tasks.dropFirst(index+1));return}
-            if dialogue.awaitingBody || status=="待补充" {return}
-            if index+1<tasks.count {reply=""}
-        }
+        try await runSteps(tasks,offset:pending != nil && !Dialogue.isTask(command) ? (pending?.offset ?? 0):0,token:token)
         #endif
     }
+    #if !TRANSPORT_FIXTURES
+    private func runSteps(_ tasks:[String],offset:Int,token:UUID) async throws {
+        for (index,part) in tasks.enumerated() {
+            try Task.checkCancellation()
+            if index>0 {try await Task.sleep(for:.milliseconds(28));status="第 \(index+offset+1) 步"}
+            moreSteps=index+1<tasks.count
+            remaining=Array(tasks.dropFirst(index))
+            startStep(offset+index+1,offset+tasks.count)
+            try await performGoal(part,token,interpret:true)
+            try Task.checkCancellation()
+            if followUp != nil {
+                followUp?.rest=Array(tasks.dropFirst(index+1))
+                followUp?.offset=offset+index+1
+                return
+            }
+            if dialogue.awaitingBody || status=="待补充" {return}
+            if index+1<tasks.count {checkpoint(.finished);reply=""}
+        }
+    }
+    #endif
     private func performGoal(_ input:String,_ token:UUID,interpret:Bool) async throws {
         var raw=input
         #if !TRANSPORT_FIXTURES
@@ -1088,6 +1174,7 @@ struct Confirmation {
         if a.action.positioned {await Task.yield()}
         try Task.checkCancellation()
         if a.action == .click && !label.isEmpty && device.name(p) != label {throw Problem("控件已变化，未点击。")}
+        stepActed=true
         try await device.perform(a,in:s)
         trace(.applied,["kind":a.action.rawValue])
         return nil
@@ -1234,6 +1321,7 @@ struct Confirmation {
                     trace(.observe,details)
                     guard var sample=observed else {throw UnconfirmedTarget()}
                     if flow.stage == .search && sample.empty==nil {throw UnconfirmedTarget()}
+                    if flow.stage == .contact,flow.searchChoice != nil,!sample.localRows {throw UnconfirmedTarget()}
                     if flow.stage == .contact,sample.localRows {
                         let rows=(sample.rows ?? []).filter{row in
                             flow.matchesChoice(row) && (flow.isGroup ? row.group==true && row.direct != true : row.direct==true && row.group != true)
@@ -1246,20 +1334,32 @@ struct Confirmation {
                         if !ranked.isEmpty {
                             let matches=ranked.map{$0.row}
                             let needPick=matches.count>1 || matcher.score(matches[0].name)<SpokenMatch.minimum
-                            let idx=try await pick("发给哪一个？",matches.enumerated().map{n,row in
-                                row.name + (row.group==true ? " · 群聊" : " · 联系人") + " · 第\(n+1)个匹配"
-                            },always:needPick)
-                            if needPick {
-                                guard let fresh=await device.observe(flow,in:scene),fresh.localRows,
-                                      fresh.rows==sample.rows else {throw UnconfirmedTarget()}
-                                sample=fresh
+                            let chosen:Delivery.Candidate
+                            if let selected=flow.searchChoice {
+                                guard let row=selected.rebind(sample.rows ?? []) else {throw UnconfirmedTarget()}
+                                chosen=row
+                            } else {
+                                let idx=try await pick("发给哪一个？",matches.enumerated().map{n,row in
+                                    row.name + (row.group==true ? " · 群聊" : " · 联系人") + " · 第\(n+1)个匹配"
+                                },always:needPick)
+                                let binding=Delivery.SearchChoice(chosen:matches[idx],rows:sample.rows ?? [])
+                                flow.searchChoice=binding
+                                flow.chatID=scene.id;flow.chatPID=scene.pid
+                                if needPick {
+                                    flow.choiceNumber=idx+1
+                                    guard let fresh=await device.observe(flow,in:scene),fresh.localRows,
+                                          let row=binding.rebind(fresh.rows ?? []) else {throw UnconfirmedTarget()}
+                                    sample=fresh
+                                    chosen=row
+                                } else {chosen=matches[idx]}
+                                trace(.selected,["number":String(idx+1),"method":"search","hits":String(matches.count),
+                                                 "preserved":String(flow.lookupName != nil),"relocated":String(chosen != matches[idx])])
                             }
-                            if needPick {flow.choiceNumber=idx+1}
-                            trace(.selected,["number":String(idx+1),"method":"search","hits":String(matches.count),
-                                             "preserved":String(flow.lookupName != nil)])
-                            flow.chooseContact(matches[idx])
-                            dialogue.draft?.recipient=matches[idx].name
-                            sample.rows=[matches[idx]]
+                            flow.chooseContact(chosen)
+                            dialogue.draft?.recipient=chosen.name
+                            sample.rows=[chosen]
+                        } else if flow.searchChoice != nil {
+                            throw UnconfirmedTarget()
                         }
                     }
                     try Task.checkCancellation()
@@ -1272,11 +1372,16 @@ struct Confirmation {
                         }
                         lastListState=(sample.state,sample.topProbe)
                     }
-                    guard let next=try await advance(flow,sample,scene,info:"本机 · \(millis(begin)) ms") else {
-                        completed=true
-                        return
+                    do {
+                        guard let next=try await advance(flow,sample,scene,info:"本机 · \(millis(begin)) ms") else {
+                            completed=true
+                            return
+                        }
+                        flow=next
+                    } catch let miss as UnconfirmedTarget {
+                        flow.pinPosition(sample,in:scene)
+                        throw miss
                     }
-                    flow=next
                     break
                 } catch let miss as UnconfirmedTarget {
                     trace(.miss,["stage":flow.stage.rawValue,"attempt":String(attempt+1),"site":miss.site,
@@ -1308,7 +1413,7 @@ struct Confirmation {
         // observation of the new conversation. Poll until ready, not forever.
         while tick()<flow.settleUntil && [.list,.search,.editor,.dispatch,.contact,.verify].contains(flow.stage) {
             if let o=sample {
-                if flow.stage == .list || (flow.stage == .verify && o.sent==true) {break}
+                if flow.stage == .list || (flow.stage == .verify && flow.verifies(o) && flow.isReady(o)) {break}
                 if flow.stage != .verify,flow.stage != .search || o.empty != nil,flow.isReady(o),flow.stage != .contact || !flow.localMatches(o.rows ?? []).isEmpty {break}
             }
             try await device.waitForView(scene,flow.stage == .list ? 85 : 36)
@@ -1327,7 +1432,8 @@ struct Confirmation {
         guard device.valid(scene) else {throw Problem("窗口已切换，已停止。")}
         switch try flow.evaluate(observation,scene:scene) {
         case .finished:
-            trace(.receipt,["result":"verified"])
+            trace(.receipt,["result":"verified","evidence":observation.evidence==nil ? "client":"outgoing"])
+            checkpoint(.verifiedSend)
             dispatched=false
             finish("已在「"+scene.name+"」看到发给"+flow.recipient+"的消息。",info)
             return nil
@@ -1391,9 +1497,12 @@ struct Confirmation {
                     throw Problem("输入框内容发生变化，未发送。")
                 }
                 dispatched=true
+                checkpoint(.attemptingSend)
+                journal?.flush()
                 dialogue.attempted=true
                 dialogue.draft?.body=nil
             }
+            stepActed=true
             if useLocal || flow.bundle==DirectMessage.weChatID {try await device.performChat(action,flow:flow,in:scene)}
             else {try await device.perform(action,in:scene)}
             trace(.applied,["stage":flow.stage.rawValue,"kind":action.action.rawValue])
@@ -1432,7 +1541,7 @@ private extension Pilot {
                 try valid()
                 let fresh=await device.searchPanel(in:scene)
                 let observed=buttons ? fresh.buttons:fresh.fields
-                if items==observed {return items[n]}
+                if let target=ChoiceBinding.control(items[n],items,observed) {return target}
                 items=observed
             }
             return nil
@@ -1490,9 +1599,9 @@ private extension Pilot {
                 let n=try await pick("选择搜索入口",LocalOption.captions(options))
                 if options.count>1 {
                     let fresh=await device.searchLabels(in:scene)
-                    guard fresh==options else {return false}
-                }
-                target=options[n]
+                    try valid()
+                    target=ChoiceBinding.control(options[n],options,fresh)
+                } else {target=options[n]}
             } else {target=nil}
             if let target,!panel.buttons.contains(where:{abs($0.x-target.x)<10 && abs($0.y-target.y)<10}) {
                 try await click(target)
@@ -1558,7 +1667,8 @@ private extension Pilot {
             useOCR=true
             rows=try await read()
         }
-        if rows.isEmpty {return nil}
+        if rows.isEmpty {missedControl=scene;return nil}
+        missedControl=nil
         if useOCR,!visualRoutes.contains(route) {
             visualRoutes.append(route)
             if visualRoutes.count>64 {visualRoutes.removeFirst()}
@@ -1571,11 +1681,7 @@ private extension Pilot {
             let n=try await pick(field ? "填到哪里？" : "请选择目标",LocalOption.captions(rows),always:enumerate || changed)
             let chosen=rows[n]
             let fresh=try await read()
-            if fresh==rows {return chosen}
-            if rows.filter({$0.label==chosen.label}).count==1 {
-                let same=fresh.filter{$0.label==chosen.label}
-                if same.count==1 {return same[0]}
-            }
+            if let same=ChoiceBinding.control(chosen,rows,fresh) {return same}
             rows=fresh;changed=true
         }
         throw Problem("刚才的选项已离开当前窗口。")
@@ -1855,7 +1961,7 @@ private extension Pilot {
         return found ? condition.thenAction:condition.otherwise
     }
 
-    func windowAction(_ input:String) async throws ->Bool {
+    func windowAction(_ input:String,resume:Scene?=nil,offset:Int=0) async throws ->Bool {
         guard let request=WindowRequest.parse(input,lookup:device.bundleID(for:)) else {return false}
         let started=tick(),front=try? device.scene()
         if !request.explicit,front?.bundle==request.bundle {return false}
@@ -1870,18 +1976,29 @@ private extension Pilot {
             return kinds.contains(kind)
         }) else {return false}
         let windows=device.windows(request.bundle)
+        if resume != nil,windows.isEmpty {return false}
         guard !windows.isEmpty else {
             if request.explicit {throw Problem("「"+request.app+"」没有可用的后台窗口。")}
             return false
         }
         guard device.control else {throw Problem("需要辅助功能权限才能操作。")}
-        let index=windows.count==1 ? 0 : try await pick("选择「"+request.app+"」窗口",windows.enumerated().map{
-            $0.element.name+" · "+String(Int($0.element.frame.width))+" × "+String(Int($0.element.frame.height))
-        })
-        var scene=windows[index]
+        var scene:Scene
+        if let resume {
+            guard let id=resume.id,let same=windows.first(where:{
+                $0.id==id && $0.pid==resume.pid && $0.bundle==resume.bundle
+            }) else {return false}
+            scene=same
+        } else {
+            let index=windows.count==1 ? 0 : try await pick("选择「"+request.app+"」窗口",windows.enumerated().map{
+                $0.element.name+" · "+String(Int($0.element.frame.width))+" × "+String(Int($0.element.frame.height))
+            })
+            scene=windows[index]
+        }
         var receipts=[String]()
-        for phrase in parts {
+        for (index,phrase) in parts.enumerated() {
             try Task.checkCancellation()
+            startStep(index+1+offset,parts.count+offset)
+            remaining=["后台在"+request.app+"里"+parts.dropFirst(index).joined(separator:"然后")]
             func submitToWindow() async throws ->(Action,PixelFrame?,String)? {
                 for attempt in 0...2 {
                     if attempt>0 {
@@ -1917,6 +2034,7 @@ private extension Pilot {
                         guard device.valid(scene) else {throw WindowMouse.MovedBeforeInput()}
                         trace(.action,["kind":action.action.rawValue,"bundle":scene.bundle,"route":"background",
                                        "attempt":String(attempt+1)])
+                        stepActed=true
                         let method=try await device.background(action,in:scene)
                         return (action,before,method)
                     } catch is WindowMouse.MovedBeforeInput where attempt<2 {continue}
@@ -1925,18 +2043,21 @@ private extension Pilot {
             }
             guard let (action,before,method)=try await submitToWindow() else {return false}
             trace(.applied,["method":method])
-            var result=method=="AXPress" ? "按钮已响应":"已发出，未核实界面变化"
+            var confirmed=method=="AXPress"
+            var result=confirmed ? "按钮已响应":"已发出，未核实界面变化"
             if let before {
                 for delay in [45,90,160] {
                     try await Task.sleep(for:.milliseconds(delay))
                     if !device.valid(scene) {result="窗口已变化";break}
-                    if let after=await snapshot(scene),after.changed(from:before) {result="界面已变化";break}
+                    if let after=await snapshot(scene),after.changed(from:before) {confirmed=true;result="界面已变化";break}
                 }
             }
+            if !confirmed {progress?.unverifiedPointer=true}
             let changed=(try? device.scene().pid) != front?.pid
             if changed {result+="，前台应用已变化"}
             trace(.receipt,["background":method,"result":result,"frontChanged":String(changed)])
             receipts.append(action.action.label+" · "+result)
+            if index+1<parts.count {checkpoint(.finished)}
         }
         let elapsed=millis(started)
         record(Timing(route:"本机 · 后台",total:elapsed))

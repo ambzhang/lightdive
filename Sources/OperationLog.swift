@@ -8,7 +8,7 @@ final class OperationLog: @unchecked Sendable {
     static let standard=OperationLog(directory:FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Logs/LightCue",isDirectory:true))
     enum Event:String,Codable {
-        case launch,permissions,voiceIssue,start,step,activate,delivery,picker,choice,selected
+        case checkpoint,launch,permissions,voiceIssue,start,step,activate,delivery,picker,choice,selected
         case lookup,observe,miss,action,applied,receipt,summary,finish,failed,cancelled
     }
     struct Entry:Codable {
@@ -59,6 +59,20 @@ final class OperationLog: @unchecked Sendable {
         try file.write(contentsOf:bytes)
     }
     func flush(){queue.sync{}}
+    func lastProgress()->TaskProgress? {
+        queue.sync {
+            let decoder=JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            for file in [active,previous] {
+                guard let data=try? Data(contentsOf:file,options:.mappedIfSafe) else {continue}
+                for line in data.split(separator:10).reversed() {
+                    if let e=try? decoder.decode(Entry.self,from:Data(line)),
+                       e.event == .checkpoint,let progress=TaskProgress(e.fields) {return progress}
+                }
+            }
+            return nil
+        }
+    }
     func recent() -> [Timing] {
         queue.sync {
             let decoder=JSONDecoder()

@@ -4,7 +4,7 @@
 
 Control your Mac by voice. Lightdive transcribes speech, finds a window and locates controls on your device. When several buttons match, say “second” or click a numbered option. Say “stop” to interrupt a running task.
 
-**0.5.2 development build** · macOS 14 or later · Intel x86_64 · Swift / AppKit / SwiftUI
+**0.6.0 development build** · macOS 14 or later · Intel x86_64 · Swift / AppKit / SwiftUI
 
 ![Lightdive walkthrough showing a spoken command, numbered choices, the click result and the double-Esc shortcut](docs/guide-en.gif)
 
@@ -31,6 +31,13 @@ The animation shows the actual Lightdive overlay with simulated input. The pract
 | Track a shape | Track the red ball for 3 seconds |
 
 Replace example app and button names with ones actually available on your Mac. Menus, settings and permission descriptions are available in English and Simplified Chinese. Complex messaging commands and some dynamic feedback still use Chinese.
+
+## New in 0.6.0
+
+- Say **“Last task status”** to check the last recorded step. The overlay shows the result. Enable spoken feedback to hear it. Progress survives a restart while the local log is available. Pending commands stay in memory for the current session.
+- Say **“Resume last task”** when Lightdive offers to continue after a missing control appears. It looks for the control again in the original window and skips earlier steps. Try it on the [practice page](Tests/Workbench.html) using “点击保存便签，然后点击收藏便签”. Click “加载下一步” when prompted, then resume. Both counters should read 1.
+- After you pick a result, Lightdive follows a unique name and item type when the list moves. It also remembers which conversation was first when it located the requested row. Duplicate names may still need a new selection.
+- Where the app exposes outgoing messages, Lightdive compares visible copies before and after sending. It waits for new evidence when an identical message already exists. An uncertain send is never automatically repeated. A local send receipt cannot establish delivery or read status.
 
 ## Listening and acting in parallel
 

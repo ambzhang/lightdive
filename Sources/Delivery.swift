@@ -108,11 +108,22 @@ struct Delivery {
         let name:String
         var x:Double?,y:Double?,direct:Bool?,group:Bool?
     }
+    struct SearchChoice {
+        let chosen:Candidate
+        let rows:[Candidate]
+        func rebind(_ fresh:[Candidate])->Candidate? {
+            ChoiceBinding.resolve(chosen,from:rows,in:fresh,by:{
+                Candidate(name:$0.name.trim,direct:$0.direct==true,group:$0.group==true)
+            })
+        }
+    }
+    var searchChoice:SearchChoice?
     struct Observation:Decodable {
         var group:Bool?,rows:[Candidate]?
         let state:String
         var x:Double?,y:Double?,empty:Bool?,name:String?,matches:Int?,direct:Bool?,header:String?,draft:String?,button:String?,outgoing:String?,sent:Bool?
         // Not part of the remote JSON schema. Only a local AX reader can set these.
+        var evidence:OutgoingEvidence?
         var visual=false
         var sidebarRight:CGFloat?
         var editorRect:CGRect?
@@ -121,6 +132,8 @@ struct Delivery {
         // Set only by the local chat parser. Excluded from CodingKeys.
         var contactTitles=[String]()
         var topProbe:ChatSurface.Row?
+        var listAnchor:ChatSurface.Row?
+        var uniqueAnchor=false
         enum CodingKeys:String,CodingKey {
             case group,rows,state,x,y,empty,name,matches,direct,header,draft,button,outgoing,sent
         }
@@ -183,6 +196,18 @@ struct Delivery {
         names=NameSearch(row.name)
         selected=Candidate(name:row.name,direct:!message.isGroup,group:message.isGroup)
     }
+    // After a pre-click miss, follow the conversation that was at the
+    // requested position, even if a new message has moved it down the list.
+    mutating func pinPosition(_ sample:Observation,in scene:Scene) {
+        guard stage == .list,visibleChoice==nil,let pos=message.position,pos.index != nil,
+              sample.fromSidebar,sample.state=="list",let row=sample.listAnchor else {return}
+        visibleChoice=row
+        canRelocate=sample.uniqueAnchor
+        selected=Candidate(name:row.name,direct:row.group.map{!$0},group:row.group)
+        resolvingKind = !pos.groupsOnly
+        chatID=scene.id
+        chatPID=scene.pid
+    }
     mutating func chooseContact(_ row:Candidate) {
         names=NameSearch(row.name)
         selected=row
@@ -222,6 +247,13 @@ struct Delivery {
     var chatID:CGWindowID?
     var chatPID:pid_t?
     var attempted:Bool {stage == .verify}
+    private(set) var beforeSend:OutgoingEvidence?
+    func verifies(_ sample:Observation)->Bool {
+        guard sample.state=="verify",sample.sent==true,sample.empty==true,
+              sample.outgoing==message.body else {return false}
+        if let proof=sample.evidence {return proof.hasNewCopy(after:beforeSend)}
+        return (beforeSend?.copies ?? 0)==0
+    }
 
     func packet(image:Data,scene:Scene)->ContextPacket {
         let helper = !isGroup && recipient==DirectMessage.fileHelper && bundle==DirectMessage.weChatID
@@ -349,12 +381,13 @@ struct Delivery {
         case .dispatch:
             try checkTitle()
             guard o.draft==message.body else {throw Problem("编辑框内容与指令不一致，未发送。")}
+            beforeSend=o.evidence
             if o.button=="send" {return .actions([try click("发送")],.verify)}
             if o.button=="return" {return .actions([Action(action:.key,value:"return")],.verify)}
             throw Problem("无法确定发送控件，未发送。")
         case .verify:
             try checkTitle()
-            guard o.sent==true,o.empty==true,o.outgoing==message.body else {
+            guard verifies(o) else {
                 if waits<2 {return .wait}
                 throw Problem("未看到匹配的发送结果。")
             }

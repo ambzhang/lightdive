@@ -52,6 +52,61 @@ private func dotFixture(x:Int) throws ->Data {
     d.postMethod="pid"
     try await say("后台在备忘录里双击下一页然后点击收藏")
     try expect(d.events.suffix(2)==[.doubleClick,.click] && p.reply.contains("未核实"),"scoped chain, uncertain result not replayed")
+    let beforeRetry=d.events.count
+    d.onControls={name in name=="收藏" ? []:[.init(label:name,x:100,y:200)]}
+    try await say("后台在备忘录里双击下一页然后点击收藏然后点击保存",fail:true)
+    try expect(p.reply.contains("继续上次任务") && !p.draft.contains("下一页"),"offer only unfinished steps")
+    try await say("last task status")
+    try expect(p.reply.contains("2/3") && d.events.count==beforeRetry+1,"status does not consume or repeat a step")
+    d.onControls={name in [.init(label:name,x:125,y:225)]}
+    var different=target
+    different.id=90
+    d.backgroundWindows=[different]
+    try await say("继续上次任务")
+    try expect(d.events.count==beforeRetry+1 && p.reply.contains("后台窗口"),"same app, different window")
+    d.backgroundWindows.append(target)
+    try await say("resume last task")
+    try expect(d.events.count==beforeRetry+3 && d.events.suffix(3)==[.doubleClick,.click,.click] &&
+               d.deliveredTo.suffix(3).allSatisfy{$0==31},"retry tail follows original background window")
+    try await say("上次任务进度")
+    try expect(p.reply.contains("3 步") && p.reply.contains("未核实"),"progress preserves original step count")
+    try await say("继续上次任务")
+    try expect(d.events.count==beforeRetry+3,"completed task is not replayed")
+    d.backgroundWindows=[target]
+    let item=LocalOption(label:"收藏",x:100,y:200)
+    let shifted=LocalOption(label:"收藏",x:200,y:330)
+    let other=LocalOption(label:"保存",x:100,y:200)
+    try expect(ChoiceBinding.control(item,[item,other],[other,shifted])==shifted,"track label past reorder")
+    try expect(ChoiceBinding.control(item,[item,other],[item,shifted])==nil,"new ambiguity")
+    try expect(ChoiceBinding.control(item,[item,shifted],[shifted])==nil,"original ambiguity")
+    do {
+        let dir=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer {try? FileManager.default.removeItem(at:dir)}
+        let book=OperationLog(directory:dir,limit:1)
+        let state=TaskProgress(2,3,.attemptingSend)
+        book.write(UUID(),.checkpoint,state.fields)
+        book.write(UUID(),.launch)
+        try expect(book.lastProgress()==state && state.fields.count==3,"read previous log after rotation")
+        try expect(TaskProgress(["phase":"working","index":"4","count":"2"])==nil,"corrupt checkpoint")
+        let restarted=Pilot(device:d,prefs:prefs,voice:FakeVoice(),journal:book)
+        restarted.draft="上次任务进度";restarted.submit()
+        try await wait{!restarted.busy}
+        try expect(restarted.reply.contains("未核实") && d.events.count==beforeRetry+3,"no replay after interrupted send")
+        restarted.dismiss()
+        book.flush()
+    }
+    let prior=d.events.count
+    d.onControls={name in name=="收藏" ? []:[.init(label:name,x:100,y:200)]}
+    try await say("点击下一页然后点击收藏",fail:true)
+    try expect(p.reply.contains("继续上次任务") && d.events.count==prior+1,"foreground checkpoint")
+    p.typeInstead()
+    d.activeBundle="another.window"
+    try await say("继续上次任务")
+    try expect(d.events.count==prior+1 && p.reply.contains("原来的窗口"),"don't switch the retry target")
+    d.activeBundle="unit"
+    d.onControls={name in [.init(label:name,x:125,y:225)]}
+    try await say("继续上次任务")
+    try expect(d.events.count==prior+2 && d.actions.last?.text=="收藏","resume just the foreground tail")
     d.names["notes"]="fixture.notes"
     try await say("click Save in Notes in the background")
     try expect(d.actions.last?.text=="Save" && d.deliveredTo.last==31,"English command routing")

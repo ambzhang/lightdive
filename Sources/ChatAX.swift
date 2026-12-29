@@ -181,20 +181,34 @@ struct ChatLayout {
             if let i=heading,nodes[i].isTitle || result.ui.header == nil {
                 result.ui.header=nodes[i].text;result.ui.headerGroup=nodes[i].group
             }
-            if let flow,flow.stage == .verify,let list=result.list,grouped.contains(list),
-               field.value=="",let chosen=result.rows.first(where:{nodes[$0].selected}),
-               nodes[chosen].title==flow.recipient,nodes[chosen].value==flow.message.body,
-               let last=valid.last(where:{ i in
-                   let n=nodes[i]
-                   return n.role=="AXTextArea" && n.rect.minX>nodes[list].rect.maxX && n.rect.maxY<field.rect.minY &&
-                       ancestor(i,matching:{$0.role=="AXTable"}) != nil
-               }),nodes[last].value==flow.message.body,nodes[last].rect.midX>field.center.x {
-                result.ui.sentText=flow.message.body
-            }
-            if let flow,flow.stage == .verify,let last=nodes.last(where:{n in
-                n.contains(["outgoing","已发送","delivered","已送达","sent-message","message-sent","message_sent","sent message","发送成功"]) && frame.contains(n.center)
-            }),last.value==flow.message.body || last.text==flow.message.body {
-                result.ui.sentText=flow.message.body
+            if let flow,flow.stage == .verify || flow.stage == .dispatch {
+                let body=flow.message.body
+                if let list=result.list,grouped.contains(list) {
+                    let bubbles=valid.filter { i in
+                        let n=nodes[i]
+                        return n.role=="AXTextArea" && n.rect.minX>nodes[list].rect.maxX &&
+                            n.rect.maxY<field.rect.minY && ancestor(i,matching:{$0.role=="AXTable"}) != nil
+                    }
+                    func outgoing(_ i:Int)->Bool {nodes[i].value==body && nodes[i].rect.midX>field.center.x}
+                    let last=bubbles.last.map(outgoing) ?? false
+                    result.ui.evidence=OutgoingEvidence(source:.table,copies:bubbles.filter(outgoing).count,lastMatches:last)
+                    if flow.stage == .verify,last,field.value=="",
+                       let chosen=result.rows.first(where:{nodes[$0].selected}),
+                       nodes[chosen].title==flow.recipient,nodes[chosen].value==body {
+                        result.ui.sentText=body
+                    }
+                }
+                let outgoing=nodes.indices.filter { i in
+                    let n=nodes[i]
+                    return i != e && !n.sendLabel && frame.contains(n.center) &&
+                        n.contains(["outgoing","已发送","delivered","已送达","sent-message","message-sent","message_sent","sent message","发送成功"])
+                }
+                if !outgoing.isEmpty || result.ui.evidence==nil {
+                    func matches(_ i:Int)->Bool {nodes[i].value==body || nodes[i].text==body}
+                    let last=outgoing.last.map(matches) ?? false
+                    result.ui.evidence=OutgoingEvidence(source:.labelled,copies:outgoing.filter(matches).count,lastMatches:last)
+                    if flow.stage == .verify,last {result.ui.sentText=body}
+                }
             }
         }
         result.chat=(result.editor != nil && (result.ui.header != nil || result.send != nil || nodes[result.editor!].composer)) ||
@@ -231,7 +245,7 @@ enum ChatAX {
             if flow.stage != .list || native?.searchResults==true || native?.rows.isEmpty==false {return native}
             return snapshot(scene,verify:false)?.conversationList(flow)?.ui ?? native
         }
-        return snapshot(scene,verify:flow.stage == .verify,searchOnly:flow.stage == .search)?.analyse(flow).ui
+        return snapshot(scene,verify:flow.stage == .verify || flow.stage == .dispatch,searchOnly:flow.stage == .search)?.analyse(flow).ui
     }
     private static func snapshot(_ scene:Scene,verify:Bool,searchOnly:Bool=false)->ChatLayout? {
         let app=AXUIElementCreateApplication(scene.pid)

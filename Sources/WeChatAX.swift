@@ -47,13 +47,19 @@ enum WeChatAX {
             if Task.isCancelled || tick()>end {return nil}
             let id=Controls.attr(item,kAXIdentifierAttribute) as? String ?? ""
             if id=="chat_message_list" {
-                if flow.stage == .verify,let last=(Controls.attr(item,kAXChildrenAttribute) as? [AXUIElement])?.last {
-                    // No success from an empty composer or old text alone.
-                    let status=Controls.attr(last,kAXDescriptionAttribute) as? String
-                    if ["已发送","Sent"].contains(status ?? ""),
-                       let text=Controls.attr(last,kAXValueAttribute) as? String,text==flow.message.body {
-                        ui.sentText=text
+                if flow.stage == .dispatch || flow.stage == .verify,
+                   let children=Controls.attr(item,kAXChildrenAttribute) as? [AXUIElement] {
+                    // Inspect only a bounded suffix. The two observations use
+                    // the same evidence even if the composer changed height.
+                    var copies=0,last=false
+                    for bubble in children.suffix(4) {
+                        let status=Controls.attr(bubble,kAXDescriptionAttribute) as? String
+                        last=["已发送","Sent"].contains(status ?? "") &&
+                            (Controls.attr(bubble,kAXValueAttribute) as? String)==flow.message.body
+                        if last {copies+=1}
                     }
+                    ui.evidence=OutgoingEvidence(source:.native,copies:copies,lastMatches:last)
+                    if flow.stage == .verify,last {ui.sentText=flow.message.body}
                 }
                 continue
             }

@@ -6,6 +6,11 @@ enum CommandsEN {
     static func normalize(_ raw:String)->String {
         let line=Local.phrase(raw)
         guard line.first?.isASCII==true else {return raw}
+        switch line.lowercased() {
+        case "last task status","check last task","task progress":return "上次任务进度"
+        case "resume last task","retry this step":return "继续上次任务"
+        default:break
+        }
         if let m=QuickPlan.parts(#"^(?:please )?(?:open|launch) (.+)$"#,line) {return "打开"+m[0]}
         if let m=QuickPlan.parts(#"^(?:please )?(?:type|enter text) (.+)$"#,raw.trim) {return "输入："+DirectMessage.unquote(m[0])}
         if let m=QuickPlan.parts(#"^(?:please )?(?:in the background,? )?(double[ -]click|right[ -]click|click) (.+?) in (.+?) in the background$"#,line) {

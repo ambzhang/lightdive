@@ -31,6 +31,10 @@ output {display:block;white-space:pre-wrap;font-size:15px;line-height:1.7;backgr
 <div class="actions" style="margin-top:24px"><button id="openSearch">打开搜索</button><small id="opens">已展开 0 次</small></div>
 <div id="searchArea"></div>
 <output id="searchResult" aria-live="polite">等待本页查找</output>
+<div class="actions" style="margin-top:24px">
+  <button id="loadNext">加载下一步</button>
+  <small id="retry" aria-live="polite">等待下一步</small>
+</div>
 </main>
 <script>
 const field=document.querySelector("input"),result=document.querySelector("output")
@@ -70,6 +74,15 @@ trigger.onclick=()=>{
     }
     area.replaceChildren(entry)
   },360)
+}
+const loadNext=document.getElementById("loadNext"),retry=document.getElementById("retry")
+let stars=0
+loadNext.onclick=()=>{
+  const star=document.createElement("button")
+  star.textContent="收藏便签"
+  star.onclick=()=>{retry.textContent="已收藏 "+(++stars)+" 次"}
+  loadNext.replaceWith(star)
+  retry.textContent="已就绪"
 }
 </script>
 </html>

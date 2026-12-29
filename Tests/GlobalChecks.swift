@@ -134,6 +134,74 @@ import AppKit
     try await say("给测试甲发消息说你好")
     try await wait("name"){!p.busy}
     try expect(!p.error && dev.typed==["测试甲","你好"] && dev.actions.last?.text=="发送","generic name search "+p.reply+" "+String(describing:dev.typed))
+    do {
+        let a=Delivery.Candidate(name:"测试甲",x:120,y:105,direct:true)
+        let b=Delivery.Candidate(name:"测试假",x:120,y:205,direct:true)
+        var moved=a;moved.y=305
+        let binding=Delivery.SearchChoice(chosen:a,rows:[a,b])
+        try expect(binding.rebind([b,moved])==moved,"track a selected contact after resort")
+        try expect(binding.rebind([a,moved])==nil && binding.rebind([b])==nil,"never substitute duplicate or homophone")
+        reset("fixture.ding",search:true)
+        let original=dev.surface
+        dev.surface={flow,s in
+            guard flow.stage == .contact else {return original?(flow,s)}
+            var o=Delivery.Observation(rows:flow.searchChoice==nil ? [a,b]:[b,moved],state:"contact")
+            o.localRows=true
+            return o
+        }
+        try await say("给测试甲发消息说你好")
+        try await wait("before resort"){p.choices.count==2}
+        let i=p.choices.firstIndex{$0.contains("测试甲")}!
+        p.chooseNumber(i)
+        try await wait("after resort"){!p.busy}
+        try expect(!p.error && dev.actions.filter{$0.text=="选择联系人"}.map{$0.y}==[305] &&
+                   dev.typed==["测试甲","你好"],"selected contact follows new coordinates "+p.reply)
+    }
+    do {
+        reset("fixture.ding")
+        var preflight=0
+        dev.proof={action,flow in
+            if flow.stage == .list {
+                preflight+=1
+                if preflight==1 {throw UnconfirmedTarget()}
+            }
+            return action.action == .click && flow.stage == .editor
+        }
+        let original=dev.surface
+        dev.surface={flow,s in
+            guard flow.stage == .list && preflight>0 else {return original?(flow,s)}
+            var fresh=parsed.ui
+            fresh.rows[0] = .init(name:"测试甲",rect:CGRect(x:55,y:237,width:240,height:68))
+            fresh.rows[1] = .init(name:"测试乙",rect:CGRect(x:55,y:90,width:240,height:68),group:true)
+            return fresh.observation(for:flow,in:s)
+        }
+        try await say("给第一个对话发消息说你好")
+        try await sent("fixture.ding")
+        try expect(preflight==2 && dev.actions.first?.point(scene.frame).y==271,"preflight retry keeps the initial first conversation")
+    }
+    do {
+        reset("fixture.ding")
+        var polls=0
+        dev.surface={flow,s in
+            var ui=mock(s,flow,body:"你好")
+            if flow.stage == .verify {polls+=1}
+            if flow.stage == .dispatch || (flow.stage == .verify && polls>=3) {
+                ui.nodes.append(.init(role:"AXStaticText",rect:CGRect(x:780,y:325,width:130,height:40),
+                                      value:"你好",hints:"outgoing delivered",parent:8))
+            }
+            return ui.analyse(flow).ui.observation(for:flow,in:s)
+        }
+        try await say("给第一个对话发消息说你好")
+        try await sent("fixture.ding")
+        try expect(polls==3 && dev.actions.filter{$0.text=="发送"}.count==1,"wait through two stale receipts, never resend")
+        try await say("上次任务进度")
+        try await wait("verified"){!p.busy}
+        try expect(p.reply.contains("已核实发送"),"verified receipt remains queryable")
+        let old=OutgoingEvidence(source:.native,copies:1,lastMatches:true)
+        try expect(!old.hasNewCopy(after:old),"old bubble is not evidence")
+        try expect(!OutgoingEvidence(source:.labelled,copies:2,lastMatches:true).hasNewCopy(after:old),"different reader")
+        try expect(!OutgoingEvidence(source:.native,copies:2,lastMatches:false).hasNewCopy(after:old),"most recent must match")
+    }
     let hidden=LocalOption(label:"搜索",x:100,y:35)
     for useButton in [true,false] {
         reset("fixture.ding",search:true)

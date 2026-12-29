@@ -25,6 +25,7 @@ struct ChatSurface {
     var contacts=[Delivery.Candidate]()
     var typedSearchTitles=[String]()
     var sentText:String?
+    var evidence:OutgoingEvidence?
 
     func observation(for flow:Delivery,in scene:Scene)->Delivery.Observation? {
         guard scene.bundle==flow.bundle,!scene.frame.isEmpty else {return nil}
@@ -38,7 +39,7 @@ struct ChatSurface {
             if let chosen=flow.visibleChoice {
                 guard !searchResults,let sidebar else {return nil}
                 let matches=rows.filter { row in
-                    row.name==chosen.name && (row.group==nil || row.group==flow.isGroup) &&
+                    row.name==chosen.name && (row.group==nil || row.group==flow.isGroup || (flow.message.position != nil && chosen.group==nil)) &&
                     sidebar.contains(CGPoint(x:row.rect.midX,y:row.rect.midY))
                 }
                 // New messages can shift a unique choice while the user speaks.
@@ -75,6 +76,9 @@ struct ChatSurface {
                 result.append(.init(name:row.name,x:center.0,y:center.1,direct:row.group.map{!$0},group:row.group))
             }
             var obs=Delivery.Observation(rows:result,state:"list")
+            let anchor=eligible[n-1]
+            obs.listAnchor=anchor
+            obs.uniqueAnchor=visible.filter{$0.name==anchor.name}.count==1
             obs.contactTitles=visible.map(\.name)
             obs.fromSidebar=true
             obs.sidebarRight=sidebar.maxX
@@ -101,14 +105,14 @@ struct ChatSurface {
             }
             if flow.stage == .verify {
                 guard editor.value.isEmpty,let sentText else {return nil}
-                return .init(group:group,state:"verify",empty:true,direct:direct,header:header,outgoing:sentText,sent:true)
+                return .init(group:group,state:"verify",empty:true,direct:direct,header:header,outgoing:sentText,sent:true,evidence:evidence)
             }
             guard editor.focused else {return nil}
             if let send,let button=point(send) {
-                return .init(group:group,state:"dispatch",x:button.0,y:button.1,direct:direct,header:header,draft:editor.value,button:"send")
+                return .init(group:group,state:"dispatch",x:button.0,y:button.1,direct:direct,header:header,draft:editor.value,button:"send",evidence:evidence)
             }
             guard editor.value==flow.message.body else {return nil}
-            return .init(group:group,state:"dispatch",direct:direct,header:header,draft:editor.value,button:"return")
+            return .init(group:group,state:"dispatch",direct:direct,header:header,draft:editor.value,button:"return",evidence:evidence)
         }
     }
 }
