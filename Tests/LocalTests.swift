@@ -14,6 +14,9 @@ func expect(_ truth:Bool,_ label:String) throws {
             let args=Array(CommandLine.arguments.dropFirst())
             if args.first=="--background-receiver" {BackgroundPractice.receive()}
             if args.first=="--loopback",args.count==2,let port=Int(args[1]) {try await checkLoopback(port);return}
+            if args.first=="--voice-speed",args.count==4 {
+                try await Replay.speed(focus:args[1],file:args[2],marks:args[3]);return
+            }
             if args.first=="--voice-focus",args.count==3 {
                 try checkVoiceFocus(models:URL(fileURLWithPath:args[1]),samples:URL(fileURLWithPath:args[2]))
                 return

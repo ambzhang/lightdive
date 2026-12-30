@@ -45,6 +45,10 @@ struct Confirmation {
     private var held=[CGKeyCode:(KeyStroke,Scene)]()
     private var keyWatcher:Task<Void,Never>?
     private var previewJob:Task<Void,Never>?
+    private var readyButton:(phrase:String,scope:WindowScope)?
+    private var voiceTime:(sound:Double?,final:Double,local:Bool)?
+    private var queuedTimes=[(sound:Double?,final:Double,local:Bool)]()
+    private var actionTimed=false
     private var lead:VoiceLead?
     private var leadWork:Task<Bool,Never>?
     private var opening=false
@@ -105,6 +109,7 @@ struct Confirmation {
         trace(.picker,["count":String(labels.count),"site":String(line)])
         if let next=waiting.first,let n=SpokenChoice.resolve(next,labels:labels) {
             waiting.removeFirst()
+            if !queuedTimes.isEmpty {queuedTimes.removeFirst()}
             if labels.indices.contains(n) {
                 trace(.choice,["number":String(n+1),"source":"queue"])
                 return n
@@ -187,6 +192,18 @@ struct Confirmation {
         guard let journal,!Task.isCancelled else {return}
         var info=fields()
         info["elapsedMs"]=String(millis(began))
+        if let timing=voiceTime {
+            if event == .start {
+                info["afterFinalMs"]=String(millis(timing.final))
+                info["shortcut"]=String(timing.local)
+                if let sound=timing.sound {info["quietToFinalMs"]=String(max(0,Int(1000*(timing.final-sound))))}
+            }
+            if event == .action && !actionTimed {
+                actionTimed=true
+                info["finalToActionMs"]=String(millis(timing.final))
+                if let sound=timing.sound {info["quietToActionMs"]=String(millis(sound))}
+            }
+        }
         journal.write(current,event,info)
     }
     let prefs:UserDefaults
@@ -249,7 +266,7 @@ struct Confirmation {
         progress=nil;remaining=[];resumePoint=nil;missedControl=nil
         current=UUID();followUp=nil;moreSteps=false;lastAppTerm=nil;selectedAlias=nil
         work?.cancel();work=nil
-        clearTask?.cancel();waiting.removeAll();decide(false);chooseNumber(nil)
+        clearTask?.cancel();waiting.removeAll();queuedTimes.removeAll();decide(false);chooseNumber(nil)
         device.clear()
         busy=false;dispatched=false
     }
@@ -325,6 +342,10 @@ struct Confirmation {
             do {
                 guard speechToken==token,listening else {return}
                 try prepareVoice()
+                (voice as? OfflineSpeech)?.ready={ [weak self] text in
+                    guard let self,self.listening,self.speechToken==token else {return false}
+                    return await self.earlyCommand(text,turn:token)
+                }
                 try await voice.listen(locale:prefs.string(forKey:"language") ?? "zh-CN",onLevel:{[weak self] strength in
                     guard let self,self.speechToken==token else {return}
                     if !self.micLive {self.micLive=true}
@@ -346,8 +367,10 @@ struct Confirmation {
                             self.status="听取更正"
                         }
                         if !self.busy && !self.dialogue.awaitingBody && self.followUp==nil {
-                            if self.online.judge {self.intent.warm(text,pilot:self)}
-                            else {self.preview(text)}
+                            if self.online.judge {
+                                if self.online.ear == .device {self.prepareLocalVoice(text)}
+                                if !self.localVoiceCommand(text) {self.intent.warm(text,pilot:self)}
+                            } else {self.preview(text)}
                         }
                     }
                     if self.busy,let pending=self.dialogue.draft,!self.dialogue.attempted,
@@ -388,6 +411,7 @@ struct Confirmation {
     func endVoice(_ message:String?) {
         guard listening else {return}
         let command=draft.trim
+        let sound=(voice as? OfflineSpeech)?.lastSound,final=tick()
         let verdict=(voice as? LiveSpeech)?.verdict
         speechToken=UUID();endTask?.cancel();endTask=nil
         listening=false;draft=""
@@ -431,17 +455,25 @@ struct Confirmation {
             else {trace(.choice,["result":"unresolved"]);status="请说第 1 到第 \(choices.count) 个"}
             return
         }
-        if online.judge {
+        let local=localVoiceCommand(command)
+        readyButton=nil
+        if online.judge && !local {
             let engaged=busy || dialogue.awaitingBody || followUp != nil ||
                 (cloudContext != nil && (online.behavior.taskTalk==0 || tick()-contextTime<Double(online.behavior.taskTalk)))
-            intent.receive(command,native:verdict,pilot:self,engaged:engaged){ [weak self] text in self?.dispatchVoice(text) }
-        } else {dispatchVoice(command)}
+            intent.receive(command,native:verdict,pilot:self,engaged:engaged){ [weak self] text in
+                self?.dispatchVoice(text,sound:sound,final:final,local:false)
+            }
+        } else {
+            intent.endPreview()
+            dispatchVoice(command,sound:sound,final:final,local:local)
+        }
     }
-    private func dispatchVoice(_ command:String) {
+    private func dispatchVoice(_ command:String,sound:Double?,final:Double,local:Bool) {
         if busy {
+            queuedTimes.append((sound,final,local))
             waiting.append(command)
             trace(.step,["queueDepth":String(waiting.count)])
-        } else {execute(command,source:"voice")}
+        } else {execute(command,source:"voice",timing:(sound,final,local))}
     }
 
     func clearResult(keepReplyContext:Bool=false){
@@ -468,7 +500,8 @@ struct Confirmation {
         draft=""
         execute(command)
     }
-    private func execute(_ command:String,source:String="keyboard") {
+    private func execute(_ command:String,source:String="keyboard",timing:(sound:Double?,final:Double,local:Bool)?=nil) {
+        voiceTime=timing;actionTimed=false
         let token = UUID()
         currentVerdict=source=="keyboard" ? nil:intent.take(command)
         if online.enabled,online.behavior.taskSeconds>0,tick()-contextTime>Double(online.behavior.taskSeconds),contextTime.isFinite {
@@ -517,7 +550,7 @@ struct Confirmation {
                     record(Timing(route:dispatched ? "本机 · 发送未核实":(error is CancellationError ? "本机 · 取消":"本机 · 未完成"),total:millis(began)))
                 }
                 device.clear()
-                if error is CancellationError {status="已停止";waiting.removeAll()}
+                if error is CancellationError {status="已停止";waiting.removeAll();queuedTimes.removeAll()}
                 else {
                     self.error=true;reply=error.localizedDescription;status="未完成"
                     if dispatched {reply="已尝试发送，未能核实结果，不会重复发送。"}
@@ -542,7 +575,10 @@ struct Confirmation {
             }
             device.feed?.stop()
             busy=false;work=nil;dispatched=false;remaining=[];missedControl=nil;progress=nil
-            if !waiting.isEmpty {execute(waiting.removeFirst(),source:"queue");return}
+            if !waiting.isEmpty {
+                let time=queuedTimes.isEmpty ? nil:queuedTimes.removeFirst()
+                execute(waiting.removeFirst(),source:"queue",timing:time);return
+            }
             if listening,!draft.isEmpty,!dialogue.awaitingBody,followUp==nil,!online.judge {preview(draft)}
             settle()
         }
@@ -772,22 +808,19 @@ struct Confirmation {
         finish(result ?? "已完成"+actions.map{$0.summary}.joined(separator:"、"),"本机 · \(elapsed) ms",save:false)
         return true
     }
-    // Operate only on the final utterance after any configured intent check.
+    // Operate only on the final utterance. Check the current window again.
     // Contextual turns and anything without a unique native target keep the
     // existing visual planner. Do not replay a click through the planner.
     private func directVoiceAction(_ command:String,_ token:UUID) async throws ->Bool {
         guard online.ear == .device,!online.ask,cloudContext==nil,
               currentVerdict?.think != true,!taskPaused,device.control,
               let scene=try? device.scene(),!scene.background,device.valid(scene) else {return false}
-        let line=Intent.clean(command)
+        let line=CommandsEN.normalize(Intent.clean(command))
         let start=tick(),epoch=takeover
-        let steps=QuickPlan.plan(line,scene:scene,last:scroll)
         let action:Action
-        if let a=steps?.first ?? Local.match(line,scene:nil), (steps?.count ?? 1)==1,
-           [.scroll,.key,.move,.point].contains(a.action) {
+        if let a=QuickPlan.single(line,scene:scene,last:scroll) {
             action=a
-        } else if let (kind,name)=Local.namedControl(line),kind == .click,
-                  !SearchUI.requested(name),let button=await device.singleButton(name,in:scene),
+        } else if let name=QuickPlan.button(line),let button=await device.singleButton(name,in:scene),
                   button.label.localizedCaseInsensitiveCompare(name) == .orderedSame {
             action=Action(action:.click,text:button.label,x:button.x,y:button.y)
         } else {return false}
@@ -1977,7 +2010,7 @@ extension Pilot {
 @MainActor extension Pilot {
     func cancelPreparation() {
         leadWork?.cancel();leadWork=nil;lead=nil;opening=false
-        previewJob?.cancel();previewJob=nil
+        previewJob?.cancel();previewJob=nil;readyButton=nil
         device.feed?.stop()
     }
     func openingClause(_ text:String)->VoiceLead? {
@@ -2383,5 +2416,74 @@ extension Pilot {
         guard !items.isEmpty else {throw Problem("没有找到「"+term+"」，可以在设置里修改应用名。")}
         let n=try await pick("打开哪个应用？",items.map{$0.name})
         return items[n]
+    }
+}
+
+@MainActor extension Pilot {
+    private var canUseShortcut:Bool {
+        (!online.enabled || (online.ear == .device && !online.ask)) && !busy && !taskPaused &&
+        !dialogue.awaitingBody && followUp==nil && cloudContext==nil && resolve==nil &&
+        choiceCallback==nil && queuedRevision==nil && intent.idle && waiting.isEmpty
+    }
+
+    // Only complete, unambiguous commands can bypass the online intent pass.
+    // A button match is scoped to this window and must be found again at execution.
+    func localVoiceCommand(_ text:String)->Bool {
+        guard canUseShortcut else {return false}
+        let line=CommandsEN.normalize(Intent.clean(text))
+        if QuickPlan.single(line,scene:nil,last:nil) != nil {return true}
+        if LaunchRequest.simpleName(line) != nil,let target=spokenApplication(line),
+           target.followUp.isEmpty {return true}
+        if let hit=readyButton,hit.phrase==SpeechBoundary.key(text),
+           let scene=try? device.scene(),WindowScope(scene)==hit.scope,device.valid(scene) {return true}
+        return false
+    }
+
+    private func prepareButton(_ text:String,scene:Scene,turn:UUID) async ->Bool {
+        let line=CommandsEN.normalize(Intent.clean(text))
+        guard device.control,!scene.background,device.valid(scene),
+              let name=QuickPlan.button(line),let item=await device.singleButton(name,in:scene),
+              item.label.localizedCaseInsensitiveCompare(name) == .orderedSame,
+              !Task.isCancelled,speechToken==turn,canUseShortcut,device.valid(scene) else {return false}
+        readyButton=(SpeechBoundary.key(text),WindowScope(scene))
+        return true
+    }
+
+    func earlyCommand(_ text:String,turn:UUID) async ->Bool {
+        guard speechToken==turn,canUseShortcut,!opening else {return false}
+        if localVoiceCommand(text) {return true}
+        let line=Local.phrase(text)
+        guard line.hasSuffix("按钮") || line.lowercased().hasSuffix(" button"),
+              let scene=try? device.scene() else {return false}
+        return await prepareButton(text,scene:scene,turn:turn)
+    }
+
+    // While cloud intent is enabled, preview locally without activating another
+    // app, sending intermediate screenshots or committing a partial action.
+    private func prepareLocalVoice(_ text:String) {
+        previewJob?.cancel()
+        if !busy {device.feed?.stop()}
+        if readyButton?.phrase != SpeechBoundary.key(text) {readyButton=nil}
+        let turn=speechToken
+        guard canUseShortcut,text.count>=2 else {return}
+        previewJob=Task { [weak self] in
+            do {
+                try await Task.sleep(for:.milliseconds(65))
+                guard let self,self.speechToken==turn,self.listening,self.draft==text,
+                      self.canUseShortcut,!self.localVoiceCommand(text) else {return}
+                let line=CommandsEN.normalize(Intent.clean(text))
+                guard !LaunchRequest.hasLaunchVerb(line),let scene=try? self.device.scene(),
+                      !scene.background,self.device.valid(scene) else {return}
+                if QuickPlan.button(line) != nil {
+                    self.device.watch(scene,.text(1600))
+                    _=await self.prepareButton(text,scene:scene,turn:turn)
+                } else {
+                    self.prepareView(text,scene)
+                }
+                // No indefinitely running capture for ambient or unfinished speech.
+                try await Task.sleep(for:.seconds(2))
+                if !self.busy && (self.speechToken==turn || self.draft.isEmpty) {self.device.feed?.stop()}
+            } catch {}
+        }
     }
 }

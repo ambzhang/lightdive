@@ -33,6 +33,37 @@ import Foundation
     try await until {!p.busy}
     try expect(d.actions.count==3 && p.error,"duplicate control falls back to the missing planner")
     p.stop(silent:true)
+    let fast=FakeDevice(),voice=FakeVoice()
+    let pilot=Pilot(device:fast,prefs:prefs,voice:voice)
+    defer {pilot.dismiss()}
+    pilot.online.enabled=true
+    pilot.online.behavior.intent=true
+    try expect(pilot.online.judge,"hybrid intent enabled")
+    fast.options=[LocalOption(label:"示例",x:345,y:450)]
+    pilot.startListening()
+    try await until {voice.end != nil}
+    for text in ["给第一个对话发消息说","请点击页面上的","打开","打开备忘录然后","复制后粘贴","总结这个页面"] {
+        let allowed=await pilot.earlyCommand(text,turn:pilot.speechToken)
+        try expect(!allowed,"no early endpoint for "+text)
+    }
+    for (n,text) in ["向下滚动","复制","关闭当前窗口","请点击页面上的示例按钮","打开备忘录"].enumerated() {
+        try await until {voice.end != nil && !pilot.busy}
+        let allowed=await pilot.earlyCommand(text,turn:pilot.speechToken)
+        try expect(allowed,"short endpoint for "+text)
+        voice.text?(text)
+        try expect(fast.actions.count==n,"no partial action with hybrid intent")
+        voice.end?(nil)
+        try await until {fast.actions.count==n+1 && !pilot.busy}
+    }
+    try expect(fast.events==[.scroll,.key,.key,.click,.open] && fast.secretReads==0,"bypass intent and planner for clear tasks")
+    let expired=await pilot.earlyCommand("复制",turn:UUID())
+    try expect(!expired,"previous session cannot finalize")
+    fast.options.append(.init(label:"示例",x:222,y:303))
+    let ambiguous=await pilot.earlyCommand("点击示例按钮",turn:pilot.speechToken)
+    try expect(!ambiguous,"ambiguous buttons use normal routing")
+    pilot.online.ask=true
+    try expect(!pilot.localVoiceCommand("复制"),"ask mode continues to use intent")
+    pilot.stop(silent:true)
     var profile=Profile(.responses)
     profile.model="gpt-6.3-astra"
     let query=ContextPacket(instructions:"test",request:"test",image:nil,speechCheck:true)

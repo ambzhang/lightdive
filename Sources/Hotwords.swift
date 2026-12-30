@@ -70,6 +70,13 @@ struct HotwordTable {
             add(name,score)
             if name != name.lowercased() {add(name.lowercased(),score)}
         }
+        // Keep command phrases separate from installed apps and personal words.
+        for phrase in QuickPlan.keys.keys.sorted() where phrase.count>=4 && phrase.first?.isASCII==false {
+            add(phrase,"1.1")
+        }
+        // Spoken choices and list positions share the same ordinal grammar.
+        // Bias the decoder without rewriting a name or dictated message.
+        for number in "一二三四五六七八九十" {add("第"+String(number)+"个","1.8")}
         // Condition recognition on the launch grammar for all products. A
         // personal term alone is never assumed to be an application.
         for name in words.applications {

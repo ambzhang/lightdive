@@ -12,9 +12,14 @@ import AppKit
     private var expiry:Task<Void,Never>?
     private(set) var stored:[(String,VoiceVerdict)]=[]
     var isPending:Bool {fragment != nil}
+    private var inFlight=0
+    // A shortcut must never jump ahead of an earlier classification or
+    // become a command when it actually completes a pending sentence.
+    var idle:Bool {inFlight==0 && fragment==nil}
+    func endPreview() {discard()}
     func reset() {
         generation=UUID();work?.cancel();work=nil;expiry?.cancel();expiry=nil;fragment=nil
-        stored=[];previous = -Double.infinity;discard()
+        stored=[];inFlight=0;previous = -Double.infinity;discard()
     }
     private func discard() {
         for task in jobs.values {task.cancel()}
@@ -71,7 +76,9 @@ import AppKit
         let prepared=jobs.removeValue(forKey:text),early=completed[text]
         discard()
         let heard=tick()
+        inFlight+=1
         work=Task { [weak self,weak pilot] in
+            defer {if self?.generation==generation {self?.inFlight-=1}}
             if let before {await before.value}
             guard let self,let pilot,generation==self.generation,!Task.isCancelled else {return}
             let earlier=self.fragment

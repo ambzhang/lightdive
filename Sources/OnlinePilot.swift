@@ -152,7 +152,7 @@ import Foundation
         } else {out=try await Transport.shared.send(p,key:apiKey(p),input:packet)}
         try Task.checkCancellation()
         var usage=UsageBook.load(prefs);usage.add(out.usage,online,prefs)
-        record(Timing(route:"在线 · 会话识别",modelID:p.id,first:out.first,inference:out.elapsed,total:out.elapsed))
+        record(Timing(route:packet.speechCheck ? "在线 · 语音意图":"在线 · 会话识别",modelID:p.id,first:out.first,inference:out.elapsed,total:out.elapsed))
         return out
     }
 

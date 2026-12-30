@@ -54,7 +54,25 @@ enum QuickPlan {
             let distance=Int(m[1]) ?? 550
             return [Action(action:.scroll,x:500,y:500,dy:m[0]=="down" ? distance : -distance)]
         }
-        let keys=["回车":"return","按回车":"return","确认输入":"return","换行":"return","切换到下一个输入框":"tab","下一个输入框":"tab",
+        if let key=keys[cmd] {return [Action(action:.key,value:key)]}
+        return nil
+    }
+    static func single(_ line:String,scene:Scene?,last:Scroll?)->Action? {
+        let steps=plan(line,scene:scene,last:last)
+        guard (steps?.count ?? 1)==1,let a=steps?.first ?? Local.match(line,scene:nil),
+              [.scroll,.key,.move,.point].contains(a.action) else {return nil}
+        return a
+    }
+    static func button(_ line:String)->String? {
+        guard let (kind,label)=Local.namedControl(line),kind == .click else {return nil}
+        var name=label
+        if let prefix=["页面上的","窗口中的","屏幕上的"].first(where:label.hasPrefix) {
+            name=String(label.dropFirst(prefix.count)).trim
+        }
+        guard !name.isEmpty,!SearchUI.requested(name) else {return nil}
+        return name
+    }
+    static let keys=["回车":"return","按回车":"return","确认输入":"return","换行":"return","切换到下一个输入框":"tab","下一个输入框":"tab",
                   "关闭窗口":"cmd+w","关闭当前窗口":"cmd+w","关掉这个窗口":"cmd+w","关闭标签页":"cmd+w","关闭当前标签页":"cmd+w","退出当前应用":"cmd+q",
                   "最小化窗口":"cmd+m","最小化":"cmd+m","切换全屏":"ctrl+cmd+f","刷新":"cmd+r","刷新页面":"cmd+r","重新加载":"cmd+r",
                   "返回上一页":"cmd+[","回到上一页":"cmd+[","前进一页":"cmd+]","打开偏好设置":"cmd+,","打开设置面板":"cmd+,",
@@ -65,7 +83,4 @@ enum QuickPlan {
                   "滚动到顶部":"home","滚到底部":"end","滚动到底部":"end","放大":"cmd+plus","缩小":"cmd+minus",
                   "select all":"cmd+a","undo":"cmd+z","redo":"cmd+shift+z","new tab":"cmd+t","find":"cmd+f",
                   "page up":"pageup","page down":"pagedown","bold":"cmd+b","italic":"cmd+i","underline":"cmd+u"]
-        if let key=keys[cmd] {return [Action(action:.key,value:key)]}
-        return nil
-    }
 }

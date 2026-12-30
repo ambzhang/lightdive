@@ -60,7 +60,7 @@ final class VoiceFocus {
     private var pending=[Float]()
     private var original=[Float]()
     private var silence=0
-    private var block=4096
+    private var block=2560
     private var finished=false
 
     init?(folder:URL) {
@@ -95,7 +95,9 @@ final class VoiceFocus {
             return pcm
         }
         pending.append(contentsOf:input)
-        guard pending.count>=block else {return Data()}
+        // Flush a quiet tail promptly even when sustained speech uses large blocks.
+        let ending=input.allSatisfy{abs($0)<0.008}
+        guard pending.count>=block || (ending && pending.count>=1536) else {return Data()}
         let count=pending.count/128*128
         let batch=Array(pending.prefix(count))
         pending.removeFirst(count)
@@ -107,8 +109,8 @@ final class VoiceFocus {
         let output=Self.copy(SherpaOnnxOnlineSpeechDenoiserRun(handle,batch,Int32(count),16000))
         // Larger blocks reduce inference overhead on older Intel processors.
         let ratio=(tick()-start)*16000/Double(count)
-        if ratio>0.80 {block=min(12800,block+2048)}
-        else if ratio<0.44 {block=max(3200,block-512)}
+        if !ending && ratio>0.80 {block=min(8192,block+1024)}
+        else if !ending && ratio<0.55 {block=max(2048,block-512)}
         return submit(output)
     }
     func flush()->Data {

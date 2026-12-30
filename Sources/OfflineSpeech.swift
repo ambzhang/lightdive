@@ -88,6 +88,18 @@ final class LocalDecoder {
     private var words:SpeechWords
     private(set) var enhanced=false
     private var queued:SpeechWords?
+    private var probe=SpeechProbe()
+    private(set) var proposal:String?
+    var adaptive=false
+    private func resetEndpoint() {
+        SherpaOnnxOnlineStreamReset(recognizer,stream)
+        probe=SpeechProbe()
+        partial="";pacing=EndpointPacing();tail=QuietTail();proposal=nil
+    }
+    func acceptProposal(_ text:String)->Transcript? {
+        guard proposal==text else {return nil}
+        return finishLookahead(text).first
+    }
     private static func makeStream(_ decoder:OpaquePointer,_ graph:String)->(OpaquePointer,Bool)? {
         if !graph.isEmpty,let stream=graph.withCString({SherpaOnnxCreateOnlineStreamWithHotwords(decoder,$0)}) {
             return (stream,true)
@@ -142,6 +154,7 @@ final class LocalDecoder {
         let graph=beam ? table?.graph(next) ?? "":""
         guard let (fresh,active)=Self.makeStream(recognizer,graph) else {throw Problem("无法建立本地语音流。")}
         SherpaOnnxDestroyOnlineStream(stream)
+        probe=SpeechProbe();proposal=nil
         stream=fresh;partial="";pacing=EndpointPacing();tail=QuietTail();enhanced=active;words=next;queued=nil
     }
     func update(_ next:SpeechWords) {
@@ -150,12 +163,26 @@ final class LocalDecoder {
         // Switch only at an endpoint, including a silent one between commands.
         queued=next
     }
+    private func finishLookahead(_ text:String)->[Transcript] {
+        resetEndpoint()
+        if let next=queued {try? newSession(words:next)}
+        return [Transcript(text:text,final:true)]
+    }
     func push(_ pcm:Data,seconds:Double=EndpointPacing.defaultSeconds)->[Transcript] {
         let samples=pcm.withUnsafeBytes{$0.bindMemory(to:Int16.self).map{Float($0)/32768}}
+        proposal=nil
         tail.accept(samples)
         // Long offline batches could contain another utterance beyond the
         // current decoded frame. Only use measured silence for live-sized chunks.
         let quiet=samples.count<=3200 ? tail.seconds:0
+        if adaptive,probe.covered(samples,quiet:quiet) {
+            // A failed shortcut is still a normal phrase. Never finish earlier
+            // than the configured real silence, including for a dictation turn.
+            if let text=probe.candidate,quiet>=seconds,SpeechBoundary.key(text).count>1 {
+                return finishLookahead(text)
+            }
+            return []
+        }
         SherpaOnnxOnlineStreamAcceptWaveform(stream,16000,samples,Int32(samples.count))
         var updates=[Transcript]()
         var ended=false
@@ -172,11 +199,30 @@ final class LocalDecoder {
             }
             if pacing.finish(partial,endpoint:SherpaOnnxOnlineStreamIsEndpoint(recognizer,stream) != 0,seconds:seconds,quiet:quiet) {
                 if !partial.isEmpty {updates.append(Transcript(text:partial,final:true))}
-                SherpaOnnxOnlineStreamReset(recognizer,stream)
-                partial="";tail=QuietTail();ended=true
+                resetEndpoint();ended=true
             }
         }
         if ended,let next=queued,partial.isEmpty {try? newSession(words:next)}
+        if adaptive && !ended {
+            let count=probe.padding(for:samples,quiet:quiet)
+            guard count>0 else {return updates}
+            let pad=[Float](repeating:0,count:count)
+            SherpaOnnxOnlineStreamAcceptWaveform(stream,16000,pad,Int32(count))
+            while SherpaOnnxIsOnlineStreamReady(recognizer,stream) != 0 {
+                SherpaOnnxDecodeOnlineStream(recognizer,stream)
+            }
+            guard SherpaOnnxOnlineStreamIsEndpoint(recognizer,stream) != 0,
+                  let result=SherpaOnnxGetOnlineStreamResult(recognizer,stream) else {return updates}
+            defer {SherpaOnnxDestroyOnlineRecognizerResult(result)}
+            if let text=result.pointee.text {
+                let candidate=String(cString:text).trim
+                if !candidate.isEmpty {
+                    probe.hold(candidate)
+                    if SpeechBoundary.isStop(candidate) {return finishLookahead(candidate)}
+                    if SpeechBoundary.key(candidate).hasPrefix(SpeechBoundary.key(partial)) {proposal=candidate}
+                }
+            }
+        }
         return updates
     }
 }
@@ -192,15 +238,40 @@ actor DecoderPool {
         try Task.checkCancellation()
         owner=token
     }
-    func push(_ data:Data,token:UUID,words:SpeechWords,seconds:Double)->[LocalDecoder.Transcript] {
-        guard owner==token,!Task.isCancelled else {return []}
-        decoder?.update(words)
-        return decoder?.push(data,seconds:seconds) ?? []
+    func push(_ data:Data,token:UUID,words:SpeechWords,seconds:Double,
+              eligible:@MainActor @Sendable (String) async ->Bool = {_ in false}) async ->[LocalDecoder.Transcript] {
+        guard owner==token,!Task.isCancelled,let decoder else {return []}
+        decoder.adaptive=true
+        decoder.update(words)
+        var result=decoder.push(data,seconds:seconds)
+        if let proposal=decoder.proposal,await eligible(proposal),owner==token,!Task.isCancelled,
+           let final=decoder.acceptProposal(proposal) {result.append(final)}
+        return result
     }
 }
 
 @MainActor final class OfflineSpeech:SpeechInput {
     let suppliesEndpoint=true
+    var ready:((String) async ->Bool)?
+    private(set) var lastSound:Double?
+    private func eligible(_ proposal:String,token:UUID) async ->Bool {
+        guard generation==token,let stamp=lastSound else {return false}
+        let remaining=0.30-(tick()-stamp)
+        guard remaining<=0.12 else {return false}
+        if remaining>0 {try? await Task.sleep(for:.seconds(remaining))}
+        guard !Task.isCancelled,generation==token,lastSound==stamp,await ready?(proposal)==true else {return false}
+        return generation==token && lastSound==stamp
+    }
+    #if LOCAL_TESTS
+    var replay:(audio:AsyncStream<Data>,focus:URL?,final:(String)->Void)?
+    private(set) var decoderReady=false
+    func drainReplay() async {await worker?.value}
+    private func prepared(_ token:UUID) {if generation==token {decoderReady=true}}
+    #endif
+    func sample(_ value:Double,at stamp:Double) {
+        if value>0.17 {lastSound=stamp}
+        level?(value)
+    }
     let vocabulary=SpeechWordSource()
     private let speaker=Voice()
     private var engine:AVAudioEngine?
@@ -223,14 +294,23 @@ actor DecoderPool {
         while let finish=end,!backlog.isEmpty {
             let update=backlog.removeFirst()
             text?(update.text)
-            if update.final {end=nil;finish(nil);return}
+            if update.final {
+                #if LOCAL_TESTS
+                replay?.final(update.text)
+                #endif
+                end=nil;finish(nil);return
+            }
         }
     }
     func listen(locale:String,onLevel:@escaping(Double)->Void,onText:@escaping(String)->Void,finish:@escaping(String?)->Void) async throws {
         level=onLevel;text=onText;end=finish
-        if engine != nil {deliver([]);return}
+        if worker != nil {deliver([]);return}
         guard let folder=SpeechPack.location else {throw Problem("找不到离线语音包，请检查轻指安装目录。")}
+        lastSound=nil
         let token=generation
+        #if LOCAL_TESTS
+        if let replay {startWorker(replay.audio,at:folder,token:token,focusPath:replay.focus);return}
+        #endif
         guard await AVCaptureDevice.requestAccess(for:.audio) else {throw Problem("请允许轻指使用麦克风。")}
         guard token==generation else {throw CancellationError()}
         let audio=AVAudioEngine(),node=try AudioInput.node(audio),format=node.outputFormat(forBus:0)
@@ -239,13 +319,20 @@ actor DecoderPool {
         node.installTap(onBus:0,bufferSize:2048,format:format){[weak self] buffer,_ in
             guard let floats=buffer.floatChannelData?[0],let pcm=encoder.encode(buffer) else {return}
             let value=Meter.amplitude(floats,Int(buffer.frameLength))
+            let stamp=tick()
+            Task { @MainActor [weak self] in
+                guard let self,self.generation==token else {return}
+                self.sample(value,at:stamp)
+            }
             writer.yield(pcm)
-            Task { @MainActor [weak self] in if self?.generation==token {self?.level?(value)} }
         }
         engine=audio
         audio.prepare();try audio.start()
-        let source=vocabulary
         let focusPath=(UserDefaults.standard.object(forKey:VoiceFocus.setting) as? Bool) == false ? nil:VoiceFocus.location
+        startWorker(chunks,at:folder,token:token,focusPath:focusPath)
+    }
+    private func startWorker(_ chunks:AsyncStream<Data>,at folder:URL,token:UUID,focusPath:URL?) {
+        let source=vocabulary
         worker=Task.detached(priority:.userInitiated){[weak self] in
             // Filtering and decoding run in parallel, each with one serial consumer.
             // The separator only exists for this engine, never across stop/start.
@@ -268,9 +355,14 @@ actor DecoderPool {
             defer {preprocessing.cancel()}
             do {
                 try await DecoderPool.shared.begin(token,at:folder,words:source.get())
+                #if LOCAL_TESTS
+                await self?.prepared(token)
+                #endif
                 for await data in filtered {
                     if Task.isCancelled {return}
-                    let updates=await DecoderPool.shared.push(data,token:token,words:source.get(),seconds:source.pause)
+                    let updates=await DecoderPool.shared.push(data,token:token,words:source.get(),seconds:source.pause) { [weak self] candidate in
+                        await self?.eligible(candidate,token:token) ?? false
+                    }
                     if !updates.isEmpty {
                         evidence.heard()
                         await self?.receive(updates,token:token)

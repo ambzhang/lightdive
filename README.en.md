@@ -4,7 +4,7 @@
 
 Control your Mac by voice. By default Lightdive transcribes speech, finds a window and locates controls on your device. When several buttons match, say “second” or click a numbered option. Say “stop” to interrupt a running task.
 
-**0.8.2 development build** · macOS 14 or later · Intel x86_64 · Swift / AppKit / SwiftUI
+**0.8.3 development build** · macOS 14 or later · Intel x86_64 · Swift / AppKit / SwiftUI
 
 ![Lightdive walkthrough showing a spoken command, numbered choices, the click result and the double-Esc shortcut](docs/guide-en.gif)
 
@@ -21,7 +21,7 @@ The Intel application bundle includes bilingual speech and a local Qwen model. F
 
 ### On-device dictation with online actions
 
-Select Online and On-device speech to retain local hotwords. When cloud intent detection is on, the model checks the transcript first. Simple scrolling, shortcut commands and exact matches for one native button can run locally. More complex tasks still use the visual planner. For faster Astra responses choose low for both reasoning settings. Short labels stay by the annotated control. Answers and long replies appear in Summary at the top right of the active display. Drag the header to move it, scroll to read, copy the full text or close it. Say “Close summary” or “Repeat answer” to dismiss or recall it.
+Select Online and On-device speech to retain local hotwords. Lightdive checks for local actions while you speak. Standalone scroll commands, shortcuts and recognized app launches can run as soon as the command is complete, without waiting for cloud classification. For a named button, Lightdive rechecks the current window and the unique native match before acting. Complex tasks still use your configured intent and vision models. For faster Astra responses choose low for both reasoning settings. Short labels stay by the annotated control. Answers and long replies appear in Summary at the top right of the active display. Drag the header to move it, scroll to read, copy the full text or close it. Say “Close summary” or “Repeat answer” to dismiss or recall it.
 
 On-device dictation automatically uses [VoxLock](https://k2-fsa.github.io/sherpa/onnx/speech-enhancement/voxlock.html) and CAM++ to reduce competing voices. Start speaking normally. The first roughly three seconds of clear speech form an in-memory reference. Stop and restart listening to learn a new voice. Another speaker starting first, short speech or overlapping voices can still cause mistakes or missing words. This cannot verify identity. You can disable it under Microphone and shortcuts.
 
@@ -88,7 +88,7 @@ Motion tracking requests up to 30 frames per second. OCR runs on demand. Perform
 
 ## Pauses and hotwords
 
-Lightdive uses about **1.5 seconds** of silence to mark the end of an utterance. Pause briefly between “Open” and “TextEdit” and the timer starts over when you resume. Wait until the command is submitted before giving a separate instruction. Adjust **Pause before acting** in Settings from 0.6 to 3 seconds. After the decoder confirms an endpoint, Lightdive credits silence already observed in the microphone stream. In a noisy room it uses decoder timing. At the fastest setting, a single character gets about 0.3 seconds of extra time to avoid splitting a word. A standalone “stop” skips the extra wait.
+Clear, short local commands can finish early. Incomplete phrases, message follow-ups and uncertain targets keep the configured pause, about **1.5 seconds** by default. Pause briefly between “Open” and “TextEdit” and the timer starts over when you resume. Wait until the command is submitted before giving a separate instruction. Adjust **Pause before acting** in Settings from 0.6 to 3 seconds. After the decoder confirms an endpoint, Lightdive credits silence already observed in the microphone stream. In a noisy room it uses decoder timing. At the fastest setting, a single character gets about 0.3 seconds of extra time to avoid splitting a word. A standalone “stop” skips the extra wait.
 
 **Learn contact and group names automatically** is on by default. During a screen read, control lookup or recipient selection, Lightdive reuses OCR and Accessibility results to learn conversation list titles, verified thread titles and explicitly identified contact or group search results. It skips message previews, bodies and drafts. Learning needs no scheduled screen captures or separate vocabulary download.
 

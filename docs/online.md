@@ -34,7 +34,7 @@
 2. 听写选择 GPT Live，再打开「持续共享屏幕」。默认主显示器，最多每秒 10 帧。可以指定显示器并调到 1 至 15 帧。共享整块显示器可能带上通知或其他窗口。只发送麦克风输入，不采集系统音轨。指定显示器不可用会显示错误。
 3. 点击「保存并启用」，关闭设置并开始聆听。红色摄像机表示视频正在共享。右键声波选择「停止共享屏幕」将保存关闭状态。保持聆听时会继续用语音连接。双按 Esc 停止聆听。切换到离线会断开模型连接，再次选择在线需要重新打开视频。
 4. 用「云端语音意图判断」调节称呼、句子完整度和等待时间。默认判断不完整时多等 4 秒。明确的停止、选择、确认和按住说话无需再经过这一判断。启用预判会把中间文字也发送给任务模型，可能产生额外费用。预判结果只有在内容匹配时才会用于规划。选择辅助识别应用名会上传部分安装列表，也可能提前打开置信度足够高的应用。
-5. 了解两种数据流。视频和实时对话交给 OpenAI。其他语音模式和缺少实时判断的场景会请任务模型对文字判断。判断服务不可用时会继续按原语音指令处理。任务结果发回实时语音模型需要单独开启。语音与视觉连接不同时，请同时核对两家服务的数据政策。
+5. 了解两种数据流。视频和实时对话交给 OpenAI。本机听写会优先处理明确的单步操作，例如滚动、快捷键和打开已识别的应用，省去这次云端判断。其余需要判断的语音在没有实时结果时会把文字发给任务模型。判断服务不可用时会继续按原语音指令处理。任务结果发回实时语音模型需要单独开启。语音与视觉连接不同时，请同时核对两家服务的数据政策。
 
 <p align="center"><img src="live-zh.png" alt="持续视频和意图开关" width="484"></p>
 
@@ -89,7 +89,7 @@ Online providers can receive requests, recent context, preferences, observations
 
 With video enabled, a red camera indicates that the whole selected display and microphone audio are going to OpenAI. This can include notifications or other windows. ScreenCaptureKit excludes Lightdive and system audio. The stream uses H.264 and Opus via WebRTC, with a default ceiling of 10 fps. Right-click the waveform to stop video and keep audio, or press Esc twice to stop listening. Switching offline disconnects cloud services and clears the video flag.
 
-Cloud voice intent detection estimates whom you are addressing, whether you have finished and whether to plan first. It uses live decisions when available. Other modes and missing decisions use a text request to the task model. If that fails, processing continues with the transcript. Partial predictions can cost extra. Only matching suggestions enter the final plan. Optional app matching shares app names and can launch a high-confidence match early. Sending results back to the voice model is a separate option. Review both services when using separate connections.
+Cloud voice intent detection estimates whom you are addressing, whether you have finished and whether to plan first. It uses live decisions when available. With on-device speech, clear standalone actions such as scrolling, shortcuts and recognized app launches can skip this classification request. Other turns that need a decision use a text request to the task model when no live decision is available. If that fails, processing continues with the transcript. Partial predictions can cost extra. Only matching suggestions enter the final plan. Optional app matching shares app names and can launch a high-confidence match early. Sending results back to the voice model is a separate option. Review both services when using separate connections.
 
 The optional HTTP proxy covers API requests. WebRTC media connects directly. The CLI uses its own network settings. Run the loopback commands above with Python 3.12 and the macOS Tingting voice to verify decoded video, speech and control messages locally without a key, desktop or microphone.
 
